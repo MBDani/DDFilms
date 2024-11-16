@@ -57,7 +57,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void searchMovies(String query) {
-        String apiKey = "your_api_key_here";
+        String apiKey = "***REMOVED***";
         tmdbService.searchMovies(query, apiKey)
                 .enqueue(new Callback<SearchResponse>() {
                     @Override
