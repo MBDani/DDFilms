@@ -1,5 +1,9 @@
 package com.merino.ddfilms.api;
 
+import android.util.Log;
+
+import com.merino.ddfilms.utils.Utils;
+
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import retrofit2.Retrofit;
@@ -7,14 +11,14 @@ import retrofit2.converter.gson.GsonConverterFactory;
 
 public class TMDBClient {
     private static final String BASE_URL = "https://api.themoviedb.org/3/";
-    private static final String AUTH_TOKEN = "Bearer ***REMOVED***"; // Reemplaza con tu API key
+
     private static Retrofit retrofit;
 
-    public static Retrofit getClient() {
+    public static Retrofit getClient(String apiKey) {
         if (retrofit == null) {
             OkHttpClient client = new OkHttpClient.Builder().addInterceptor(chain -> {
                 Request original = chain.request();
-                Request.Builder requestBuilder = original.newBuilder().header("Authorization", AUTH_TOKEN).header("accept", "application/json").method(original.method(), original.body());
+                Request.Builder requestBuilder = original.newBuilder().header("Authorization", "Bearer " + apiKey).header("Content-Type", "application/json").header("accept", "application/json").method(original.method(), original.body());
 
                 return chain.proceed(requestBuilder.build());
             }).build();
