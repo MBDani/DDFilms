@@ -62,6 +62,12 @@
     <string name="edit">Edit</string>
     <string name="share_private_link">Share private link</string>
     <string name="create_new_list">Create new list</string>
+    <string name="create_list_modal_subtitle">Organize and share your favorite movies</string>
+    <string name="create_list_name_placeholder">e.g., Mind-Bending Sci-Fi</string>
+    <string name="list_suggestion_favorites">Favorites</string>
+    <string name="list_suggestion_scifi">Sci-Fi</string>
+    <string name="list_suggestion_weekend">Weekend</string>
+    <string name="list_suggestion_classics">Classics</string>
     <string name="create">Create</string>
     <string name="list_name_hint">List name</string>
     <string name="choose_avatar">Choose your avatar</string>
