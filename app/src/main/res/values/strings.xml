@@ -326,4 +326,25 @@
     <string name="actor_gender_male">Male</string>
     <string name="actor_gender_non_binary">Non-binary</string>
     <string name="actor_no_link_app">No app available to open this link.</string>
+    <string name="actor_awards_title">Awards &amp; Honors</string>
+    <string name="actor_awards_oscar_singular">1 Oscar</string>
+    <string name="actor_awards_oscar_plural">%d Oscars</string>
+    <string name="actor_awards_total_singular">1 award</string>
+    <string name="actor_awards_total_plural">%d awards</string>
+    <string name="actor_awards_show_all">Show all awards (%d)</string>
+    <string name="actor_awards_show_less">Show fewer awards</string>
+    <string name="actor_awards_imdb_note">View full awards &amp; nominations on IMDb</string>
+    <string name="actor_role_actor">Actor</string>
+    <string name="actor_role_actress">Actress</string>
+    <string name="actor_role_director_m">Director</string>
+    <string name="actor_role_director_f">Director</string>
+    <string name="actor_role_writer">Writer</string>
+    <string name="actor_role_producer_m">Producer</string>
+    <string name="actor_role_producer_f">Producer</string>
+    <string name="actor_stat_acted">As Actor</string>
+    <string name="actor_stat_acted_f">As Actress</string>
+    <string name="actor_stat_directed">Directed</string>
+    <string name="actor_stat_crew">Crew</string>
+    <string name="actor_stat_awards">Awards</string>
+    <string name="actor_tab_directing">Directing (%d)</string>
 </resources>

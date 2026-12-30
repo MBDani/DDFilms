@@ -183,6 +183,33 @@ class MovieDetailActivity : AppCompatActivity() {
             }
         })
 
+        setExitSharedElementCallback(object : androidx.core.app.SharedElementCallback() {
+            override fun onMapSharedElements(
+                names: MutableList<String>?,
+                sharedElements: MutableMap<String, View>?
+            ) {
+                sharedElements?.values?.forEach { view ->
+                    view.visibility = View.VISIBLE
+                    view.alpha = 1f
+                    view.invalidate()
+                    (view.parent as? View)?.invalidate()
+                }
+            }
+
+            override fun onSharedElementEnd(
+                sharedElementNames: MutableList<String>?,
+                sharedElements: MutableList<View>?,
+                sharedElementSnapshots: MutableList<View>?
+            ) {
+                sharedElements?.forEach { view ->
+                    view.visibility = View.VISIBLE
+                    view.alpha = 1f
+                    view.invalidate()
+                    (view.parent as? View)?.invalidate()
+                }
+            }
+        })
+
         tmdbService = TMDBClient.getClient(ApiKeyManager.getInstance().apiKey ?: "").create(TMDBService::class.java)
         reviewUtil = ReviewUtil(this)
 

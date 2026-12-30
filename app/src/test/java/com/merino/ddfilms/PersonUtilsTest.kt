@@ -3,6 +3,7 @@ package com.merino.ddfilms
 import com.merino.ddfilms.model.PersonCastCredit
 import com.merino.ddfilms.model.PersonCrewCredit
 import com.merino.ddfilms.model.PersonExternalIds
+import com.merino.ddfilms.utils.CareerRole
 import com.merino.ddfilms.utils.FilmographySort
 import com.merino.ddfilms.utils.PersonUtils
 import com.merino.ddfilms.utils.SocialPlatform
@@ -100,10 +101,92 @@ class PersonUtilsTest {
 
         val stats = PersonUtils.computeCareerStats(cast, crew)
         assertEquals(4, stats.totalMovies)
+        assertEquals(3, stats.actedMoviesCount)
+        assertEquals(0, stats.directedMoviesCount)
+        assertEquals(2, stats.crewMoviesCount)
         assertEquals(2005, stats.firstYear)
         assertEquals(2026, stats.lastYear)
         assertNotNull(stats.averageRating)
         assertEquals(7.0, stats.averageRating!!, 0.001)
+    }
+
+    @Test
+    fun extractCareerRoles_andDirectedCredits_andCareerSpan() {
+        val cast = listOf(
+            PersonCastCredit(id = 1, title = "Gran Torino", releaseDate = "2008-12-12"),
+            PersonCastCredit(id = 2, title = "Million Dollar Baby", releaseDate = "2004-12-15")
+        )
+        val crew = listOf(
+            PersonCrewCredit(id = 1, title = "Gran Torino", job = "Director", releaseDate = "2008-12-12"),
+            PersonCrewCredit(id = 2, title = "Million Dollar Baby", job = "Director", releaseDate = "2004-12-15"),
+            PersonCrewCredit(id = 2, title = "Million Dollar Baby", job = "Producer", releaseDate = "2004-12-15"),
+            PersonCrewCredit(id = 3, title = "Unforgiven", job = "Producer", releaseDate = "1992-08-03"),
+            PersonCrewCredit(id = 3, title = "Unforgiven", job = "Director", releaseDate = "1992-08-03")
+        )
+
+        val roles = PersonUtils.extractCareerRoles("Acting", cast, crew, maxRoles = 3)
+        assertEquals(listOf(CareerRole.ACTING, CareerRole.DIRECTING, CareerRole.PRODUCING), roles)
+
+        val directed = PersonUtils.extractDirectedCredits(crew, FilmographySort.YEAR_DESC)
+        assertEquals(listOf(1, 2, 3), directed.map { it.id })
+
+        val stats = PersonUtils.computeCareerStats(cast, crew)
+        assertEquals(3, stats.totalMovies)
+        assertEquals(2, stats.actedMoviesCount)
+        assertEquals(3, stats.directedMoviesCount)
+        assertEquals("1992–08", PersonUtils.formatCareerSpan(stats.firstYear, stats.lastYear))
+        assertEquals("2024", PersonUtils.formatCareerSpan(2024, 2024))
+        assertEquals("—", PersonUtils.formatCareerSpan(null, null))
+    }
+
+    @Test
+    fun parseAndRankAwards_cleansRanksAndDeduplicates() {
+        val sampleJson = """
+            {
+              "results": {
+                "bindings": [
+                  {
+                    "awardLabel": {"value": "Medalla Nacional de las Artes"},
+                    "year": {"value": "2010"}
+                  },
+                  {
+                    "awardLabel": {"value": "Anexo:Globo de Oro al mejor director"},
+                    "year": {"value": "2005"}
+                  },
+                  {
+                    "awardLabel": {"value": "Óscar al mejor director"},
+                    "year": {"value": "2005"},
+                    "workLabel": {"value": "Million Dollar Baby"}
+                  },
+                  {
+                    "awardLabel": {"value": "Óscar al mejor director"},
+                    "year": {"value": "2005"},
+                    "workLabel": {"value": "Million Dollar Baby"}
+                  },
+                  {
+                    "awardLabel": {"value": "Óscar a la mejor película"},
+                    "year": {"value": "1993"},
+                    "workLabel": {"value": "Q104137"}
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val awards = PersonUtils.parseAndRankAwards(sampleJson)
+        assertEquals(4, awards.size)
+        // Oscars first, sorted by year desc
+        assertTrue(awards[0].isOscar)
+        assertEquals(2005, awards[0].year)
+        assertEquals("Million Dollar Baby", awards[0].workTitle)
+        assertTrue(awards[1].isOscar)
+        assertEquals(1993, awards[1].year)
+        assertNull(awards[1].workTitle) // raw QID stripped
+        // Major award next, "Anexo:" stripped
+        assertTrue(awards[2].isMajorAward)
+        assertEquals("Globo de Oro al mejor director", awards[2].title)
+        // Other award last
+        assertEquals("Medalla Nacional de las Artes", awards[3].title)
     }
 
     @Test

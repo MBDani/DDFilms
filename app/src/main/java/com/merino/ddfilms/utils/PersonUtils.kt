@@ -1,5 +1,7 @@
 package com.merino.ddfilms.utils
 
+import com.google.gson.JsonParser
+import com.merino.ddfilms.model.PersonAward
 import com.merino.ddfilms.model.PersonCastCredit
 import com.merino.ddfilms.model.PersonCrewCredit
 import com.merino.ddfilms.model.PersonExternalIds
@@ -18,8 +20,22 @@ enum class FilmographySort {
     POPULARITY_DESC
 }
 
+enum class CareerRole {
+    ACTING,
+    DIRECTING,
+    WRITING,
+    PRODUCING,
+    CINEMATOGRAPHY,
+    COMPOSING,
+    EDITING,
+    OTHER
+}
+
 data class PersonCareerStats(
     val totalMovies: Int,
+    val actedMoviesCount: Int,
+    val directedMoviesCount: Int,
+    val crewMoviesCount: Int,
     val averageRating: Double?,
     val firstYear: Int?,
     val lastYear: Int?
@@ -183,20 +199,115 @@ object PersonUtils {
         }
     }
 
+    fun extractDirectedCredits(
+        crew: List<PersonCrewCredit>?,
+        sortBy: FilmographySort
+    ): List<PersonCrewCredit> {
+        val directed = crew.orEmpty().filter { it.job.equals("Director", ignoreCase = true) }
+        return deduplicateAndSortCrew(directed, sortBy)
+    }
+
+    fun extractCareerRoles(
+        knownForDepartment: String?,
+        cast: List<PersonCastCredit>?,
+        crew: List<PersonCrewCredit>?,
+        maxRoles: Int = 3
+    ): List<CareerRole> {
+        if (maxRoles <= 0) return emptyList()
+
+        val actedCount = cast.orEmpty().filter { it.id > 0 }.map { it.id }.distinct().size
+        val crewValid = crew.orEmpty().filter { it.id > 0 }
+        val directedCount = crewValid
+            .filter { it.job.equals("Director", ignoreCase = true) }
+            .map { it.id }.distinct().size
+        val writtenCount = crewValid
+            .filter {
+                it.department.equals("Writing", ignoreCase = true) ||
+                    it.job.equals("Writer", ignoreCase = true) ||
+                    it.job.equals("Screenplay", ignoreCase = true) ||
+                    it.job.equals("Story", ignoreCase = true)
+            }
+            .map { it.id }.distinct().size
+        val producedCount = crewValid
+            .filter { it.job.equals("Producer", ignoreCase = true) }
+            .map { it.id }.distinct().size
+
+        val primaryRole = mapDepartmentToRole(knownForDepartment)
+
+        val candidates = mutableListOf<Pair<CareerRole, Int>>()
+        if (actedCount > 0) candidates.add(CareerRole.ACTING to actedCount)
+        if (directedCount > 0) candidates.add(CareerRole.DIRECTING to directedCount)
+        if (writtenCount >= 2 || (primaryRole == CareerRole.WRITING && writtenCount > 0)) {
+            candidates.add(CareerRole.WRITING to writtenCount)
+        }
+        if (producedCount >= 2 || (primaryRole == CareerRole.PRODUCING && producedCount > 0)) {
+            candidates.add(CareerRole.PRODUCING to producedCount)
+        }
+
+        val ordered = mutableListOf<CareerRole>()
+        if (primaryRole != null && primaryRole != CareerRole.OTHER) {
+            ordered.add(primaryRole)
+        }
+        candidates
+            .sortedByDescending { it.second }
+            .map { it.first }
+            .forEach { role ->
+                if (!ordered.contains(role)) ordered.add(role)
+            }
+
+        if (ordered.isEmpty() && primaryRole != null) {
+            ordered.add(primaryRole)
+        }
+
+        return ordered.take(maxRoles)
+    }
+
+    private fun mapDepartmentToRole(department: String?): CareerRole? {
+        return when (department?.trim()?.lowercase(Locale.ROOT)) {
+            "acting" -> CareerRole.ACTING
+            "directing" -> CareerRole.DIRECTING
+            "writing" -> CareerRole.WRITING
+            "production" -> CareerRole.PRODUCING
+            "camera" -> CareerRole.CINEMATOGRAPHY
+            "sound" -> CareerRole.COMPOSING
+            "editing" -> CareerRole.EDITING
+            null, "" -> null
+            else -> CareerRole.OTHER
+        }
+    }
+
+    fun formatCareerSpan(firstYear: Int?, lastYear: Int?): String {
+        return when {
+            firstYear != null && lastYear != null && firstYear != lastYear ->
+                "$firstYear–${lastYear.toString().takeLast(2)}"
+            firstYear != null -> firstYear.toString()
+            else -> "—"
+        }
+    }
+
     fun computeCareerStats(
         cast: List<PersonCastCredit>?,
         crew: List<PersonCrewCredit>?
     ): PersonCareerStats {
         data class MovieSummary(val id: Int, val year: Int?, val voteAverage: Double, val voteCount: Int)
 
+        val validCast = cast.orEmpty().filter { it.id > 0 }
+        val validCrew = crew.orEmpty().filter { it.id > 0 }
+
+        val actedMoviesCount = validCast.map { it.id }.distinct().size
+        val directedMoviesCount = validCrew
+            .filter { it.job.equals("Director", ignoreCase = true) }
+            .map { it.id }.distinct().size
+        val crewMoviesCount = validCrew.map { it.id }.distinct().size
+
         val uniqueMovies = LinkedHashMap<Int, MovieSummary>()
-        cast.orEmpty().filter { it.id > 0 }.forEach { credit ->
+        validCast.forEach { credit ->
             uniqueMovies.putIfAbsent(
                 credit.id,
                 MovieSummary(credit.id, extractReleaseYear(credit.releaseDate), credit.voteAverage, credit.voteCount)
             )
         }
-        crew.orEmpty().filter { it.id > 0 }.forEach { credit ->
+        validCrew.forEach { credit ->
             uniqueMovies.putIfAbsent(
                 credit.id,
                 MovieSummary(credit.id, extractReleaseYear(credit.releaseDate), credit.voteAverage, credit.voteCount)
@@ -210,9 +321,78 @@ object PersonUtils {
 
         return PersonCareerStats(
             totalMovies = values.size,
+            actedMoviesCount = actedMoviesCount,
+            directedMoviesCount = directedMoviesCount,
+            crewMoviesCount = crewMoviesCount,
             averageRating = avgRating,
             firstYear = years.minOrNull(),
             lastYear = years.maxOrNull()
+        )
+    }
+
+    fun parseAndRankAwards(sparqlJson: String): List<PersonAward> {
+        val rawQidRegex = Regex("^Q\\d+$")
+        val prefixRegex = Regex("^(anexo:|list of\\s+)", RegexOption.IGNORE_CASE)
+        val majorKeywords = listOf(
+            "golden globe", "globo de oro", "bafta", "emmy", "goya",
+            "palme d'or", "palma de oro", "golden lion", "leon de oro",
+            "golden bear", "oso de oro", "cesar", "screen actors guild",
+            "sindicato de actores", "critics choice", "critics' choice",
+            "tony award", "irving thalberg", "irving g. thalberg",
+            "kennedy center", "venice", "venecia", "cannes", "independent spirit"
+        )
+
+        val root = try {
+            JsonParser.parseString(sparqlJson).asJsonObject
+        } catch (_: Exception) {
+            return emptyList()
+        }
+
+        val bindings = root.getAsJsonObject("results")?.getAsJsonArray("bindings") ?: return emptyList()
+        val seenKeys = mutableSetOf<String>()
+        val awards = mutableListOf<PersonAward>()
+
+        for (element in bindings) {
+            val obj = element.asJsonObject
+            val rawAward = obj.getAsJsonObject("awardLabel")?.get("value")?.asString?.trim() ?: continue
+            if (rawAward.isEmpty() || rawQidRegex.matches(rawAward)) continue
+
+            val cleanedTitle = rawAward
+                .replace(prefixRegex, "")
+                .trim()
+                .replaceFirstChar { ch ->
+                    if (ch.isLowerCase()) ch.titlecase(Locale.getDefault()) else ch.toString()
+                }
+            if (cleanedTitle.isEmpty() || rawQidRegex.matches(cleanedTitle)) continue
+
+            val year = obj.getAsJsonObject("year")?.get("value")?.asString?.toIntOrNull()
+            val rawWork = obj.getAsJsonObject("workLabel")?.get("value")?.asString?.trim()
+            val workTitle = rawWork?.takeIf { it.isNotEmpty() && !rawQidRegex.matches(it) }
+
+            val normalizedTitle = normalizeForSearch(cleanedTitle)
+            val normalizedWork = workTitle?.let { normalizeForSearch(it) }.orEmpty()
+            val dedupeKey = "$normalizedTitle|${year ?: ""}|$normalizedWork"
+            if (!seenKeys.add(dedupeKey)) continue
+
+            val isOscar = normalizedTitle.contains("oscar") || normalizedTitle.contains("academy award")
+            val isMajor = isOscar || majorKeywords.any { normalizedTitle.contains(it) }
+
+            awards.add(
+                PersonAward(
+                    title = cleanedTitle,
+                    year = year,
+                    workTitle = workTitle,
+                    isOscar = isOscar,
+                    isMajorAward = isMajor
+                )
+            )
+        }
+
+        return awards.sortedWith(
+            compareByDescending<PersonAward> { it.isOscar }
+                .thenByDescending { it.isMajorAward }
+                .thenByDescending { it.year ?: Int.MIN_VALUE }
+                .thenBy { normalizeForSearch(it.title) }
         )
     }
 

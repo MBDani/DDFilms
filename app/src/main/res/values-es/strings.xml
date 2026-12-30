@@ -326,4 +326,25 @@
     <string name="actor_gender_male">Masculino</string>
     <string name="actor_gender_non_binary">No binario</string>
     <string name="actor_no_link_app">No hay aplicación disponible para abrir este enlace.</string>
+    <string name="actor_awards_title">Premios y Reconocimientos</string>
+    <string name="actor_awards_oscar_singular">1 Óscar</string>
+    <string name="actor_awards_oscar_plural">%d Óscars</string>
+    <string name="actor_awards_total_singular">1 premio</string>
+    <string name="actor_awards_total_plural">%d premios</string>
+    <string name="actor_awards_show_all">Ver todos los premios (%d)</string>
+    <string name="actor_awards_show_less">Ver menos premios</string>
+    <string name="actor_awards_imdb_note">Ver premios y nominaciones completos en IMDb</string>
+    <string name="actor_role_actor">Actor</string>
+    <string name="actor_role_actress">Actriz</string>
+    <string name="actor_role_director_m">Director</string>
+    <string name="actor_role_director_f">Directora</string>
+    <string name="actor_role_writer">Guionista</string>
+    <string name="actor_role_producer_m">Productor</string>
+    <string name="actor_role_producer_f">Productora</string>
+    <string name="actor_stat_acted">Como actor</string>
+    <string name="actor_stat_acted_f">Como actriz</string>
+    <string name="actor_stat_directed">Dirigidas</string>
+    <string name="actor_stat_crew">En equipo</string>
+    <string name="actor_stat_awards">Premios</string>
+    <string name="actor_tab_directing">Dirección (%d)</string>
 </resources>

@@ -3,18 +3,24 @@ package com.merino.ddfilms.ui
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
 import android.graphics.Outline
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.transition.Transition
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.widget.FrameLayout
 import android.widget.ImageView
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.setContent
+import android.widget.LinearLayout
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -42,11 +48,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -74,20 +78,17 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -103,24 +104,28 @@ import androidx.core.app.ActivityCompat
 import androidx.core.app.ActivityOptionsCompat
 import androidx.core.app.SharedElementCallback
 import androidx.core.view.WindowCompat
+import androidx.core.widget.NestedScrollView
 import coil.compose.AsyncImage
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.DataSource
 import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.bumptech.glide.load.engine.GlideException
+import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions
 import com.bumptech.glide.request.RequestListener
 import com.bumptech.glide.request.target.Target
 import com.merino.ddfilms.R
 import com.merino.ddfilms.api.TMDBClient
 import com.merino.ddfilms.api.TMDBService
+import com.merino.ddfilms.api.WikidataAwardsClient
 import com.merino.ddfilms.configuration.ApiKeyManager
 import com.merino.ddfilms.model.Movie
+import com.merino.ddfilms.model.PersonAward
 import com.merino.ddfilms.model.PersonCastCredit
-import com.merino.ddfilms.model.PersonCrewCredit
 import com.merino.ddfilms.model.PersonDetails
 import com.merino.ddfilms.transitions.DetailsTransition
 import com.merino.ddfilms.ui.components.ShimmerBrush
 import com.merino.ddfilms.ui.theme.CinematicTheme
+import com.merino.ddfilms.utils.CareerRole
 import com.merino.ddfilms.utils.FilmographySort
 import com.merino.ddfilms.utils.LanguageManager
 import com.merino.ddfilms.utils.PersonCareerStats
@@ -128,7 +133,6 @@ import com.merino.ddfilms.utils.PersonExternalLink
 import com.merino.ddfilms.utils.PersonUtils
 import com.merino.ddfilms.utils.SocialPlatform
 import com.merino.ddfilms.utils.Utils.showMessage
-import kotlinx.coroutines.launch
 import retrofit2.Call
 import retrofit2.Callback
 import retrofit2.Response
@@ -141,11 +145,21 @@ class ActorDetailActivity : AppCompatActivity() {
     private var initialProfilePath: String? = null
     private var initialCharacter: String? = null
 
+    private lateinit var nestedScrollView: NestedScrollView
+    private lateinit var backdropImageView: ImageView
+    private lateinit var portraitImageView: ImageView
+
     private val personDetailsState = mutableStateOf<PersonDetails?>(null)
+    private val awardsState = mutableStateOf<List<PersonAward>>(emptyList())
+    private val isAwardsLoadingState = mutableStateOf(false)
     private val isLoadingState = mutableStateOf(true)
     private val errorMessageState = mutableStateOf<String?>(null)
     private val isBioFallbackEnglishState = mutableStateOf(false)
+    private val isScrolledPastHeroState = mutableStateOf(false)
+    private val lightboxInitialIndexState = mutableStateOf<Int?>(null)
 
+    private var loadedPortraitPath: String? = null
+    private var loadedBackdropUrl: String? = null
     private var transitionStarted = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -183,6 +197,22 @@ class ActorDetailActivity : AppCompatActivity() {
         }
     }
 
+    private fun ensurePortraitVisible() {
+        if (::portraitImageView.isInitialized) {
+            portraitImageView.visibility = View.VISIBLE
+            portraitImageView.alpha = 1f
+            portraitImageView.invalidate()
+        }
+    }
+
+    private fun navigateBackWithTransition() {
+        if (::nestedScrollView.isInitialized && nestedScrollView.scrollY > 0) {
+            nestedScrollView.scrollTo(0, 0)
+        }
+        ensurePortraitVisible()
+        supportFinishAfterTransition()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         supportPostponeEnterTransition()
@@ -191,7 +221,20 @@ class ActorDetailActivity : AppCompatActivity() {
             startPostponedTransitionSafely()
         }, 250)
 
-        window.sharedElementEnterTransition = DetailsTransition()
+        val enterTransition = DetailsTransition().apply {
+            addListener(object : Transition.TransitionListener {
+                override fun onTransitionStart(transition: Transition?) {}
+                override fun onTransitionEnd(transition: Transition?) {
+                    ensurePortraitVisible()
+                }
+                override fun onTransitionCancel(transition: Transition?) {
+                    ensurePortraitVisible()
+                }
+                override fun onTransitionPause(transition: Transition?) {}
+                override fun onTransitionResume(transition: Transition?) {}
+            })
+        }
+        window.sharedElementEnterTransition = enterTransition
         window.sharedElementReturnTransition = DetailsTransition()
 
         setEnterSharedElementCallback(object : SharedElementCallback() {
@@ -203,6 +246,35 @@ class ActorDetailActivity : AppCompatActivity() {
                 sharedElements?.forEach { view ->
                     view.visibility = View.VISIBLE
                     view.alpha = 1f
+                    view.invalidate()
+                }
+                ensurePortraitVisible()
+            }
+        })
+
+        setExitSharedElementCallback(object : SharedElementCallback() {
+            override fun onMapSharedElements(
+                names: MutableList<String>?,
+                sharedElements: MutableMap<String, View>?
+            ) {
+                sharedElements?.values?.forEach { view ->
+                    view.visibility = View.VISIBLE
+                    view.alpha = 1f
+                    view.invalidate()
+                    (view.parent as? View)?.invalidate()
+                }
+            }
+
+            override fun onSharedElementEnd(
+                sharedElementNames: MutableList<String>?,
+                sharedElements: MutableList<View>?,
+                sharedElementSnapshots: MutableList<View>?
+            ) {
+                sharedElements?.forEach { view ->
+                    view.visibility = View.VISIBLE
+                    view.alpha = 1f
+                    view.invalidate()
+                    (view.parent as? View)?.invalidate()
                 }
             }
         })
@@ -217,26 +289,230 @@ class ActorDetailActivity : AppCompatActivity() {
         initialCharacter = intent.getStringExtra(EXTRA_PERSON_CHARACTER)
         val targetTransitionName = intent.getStringExtra(EXTRA_TRANSITION_NAME) ?: "actorPortraitTransition"
 
-        setContent {
-            CinematicTheme {
-                ActorDetailScreen(
-                    initialName = initialName,
-                    initialProfilePath = initialProfilePath,
-                    initialCharacter = initialCharacter,
-                    portraitTransitionName = targetTransitionName,
-                    personDetails = personDetailsState.value,
-                    isLoading = isLoadingState.value,
-                    errorMessage = errorMessageState.value,
-                    isBioFallbackEnglish = isBioFallbackEnglishState.value,
-                    onPortraitReady = { startPostponedTransitionSafely() },
-                    onBackClick = { supportFinishAfterTransition() },
-                    onRetryClick = { loadPersonData() },
-                    onMovieClick = { movie, sharedView, transitionName ->
-                        openMovieDetail(movie, sharedView, transitionName)
-                    },
-                    onOpenExternalUrl = { url -> openExternalLink(url) }
-                )
+        val density = resources.displayMetrics.density
+        val isDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val bgColor = if (isDark) AndroidColor.parseColor("#0F0E13") else AndroidColor.parseColor("#F5F6FA")
+        val portraitPlaceholderBg = if (isDark) AndroidColor.parseColor("#242230") else AndroidColor.parseColor("#ECEEF4")
+        val crimsonStroke = if (isDark) AndroidColor.argb(140, 229, 9, 20) else AndroidColor.argb(140, 211, 47, 47)
+
+        val rootFrameLayout = FrameLayout(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(bgColor)
+        }
+
+        nestedScrollView = NestedScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(bgColor)
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setOnScrollChangeListener { _, _, scrollY, _, _ ->
+                isScrolledPastHeroState.value = scrollY > (180 * density).toInt()
             }
+        }
+
+        val mainContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(bgColor)
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        // 1. Native Backdrop Header
+        val headerFrameLayout = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (260 * density).toInt()
+            )
+        }
+
+        backdropImageView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        val bgR = AndroidColor.red(bgColor)
+        val bgG = AndroidColor.green(bgColor)
+        val bgB = AndroidColor.blue(bgColor)
+        val gradientView = View(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(
+                    AndroidColor.argb(115, 0, 0, 0),
+                    AndroidColor.argb(140, bgR, bgG, bgB),
+                    AndroidColor.argb(235, bgR, bgG, bgB),
+                    AndroidColor.argb(255, bgR, bgG, bgB)
+                )
+            )
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        headerFrameLayout.addView(backdropImageView)
+        headerFrameLayout.addView(gradientView)
+
+        // 2. Native Overlapping Portrait + Compose Hero Info Row
+        val heroRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM
+            val marginH = (16 * density).toInt()
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                leftMargin = marginH
+                rightMargin = marginH
+                topMargin = (-128 * density).toInt()
+            }
+        }
+
+        val portraitW = (126 * density).toInt()
+        val portraitH = (178 * density).toInt()
+        val portraitContainer = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(portraitW, portraitH)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 16f * density
+                setColor(portraitPlaceholderBg)
+                setStroke((1.5f * density).toInt(), crimsonStroke)
+            }
+            foreground = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 16f * density
+                setColor(AndroidColor.TRANSPARENT)
+                setStroke((1.5f * density).toInt(), crimsonStroke)
+            }
+            elevation = 10f * density
+            setOnClickListener {
+                val gallery = buildGalleryPaths(personDetailsState.value, initialProfilePath)
+                if (gallery.isNotEmpty()) {
+                    val primaryPath = personDetailsState.value?.profilePath ?: initialProfilePath
+                    val idx = if (!primaryPath.isNullOrBlank()) {
+                        gallery.indexOf(primaryPath).coerceAtLeast(0)
+                    } else 0
+                    lightboxInitialIndexState.value = idx
+                }
+            }
+        }
+
+        portraitImageView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            this.transitionName = targetTransitionName
+            clipToOutline = true
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(v: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, v.width, v.height, 16f * density)
+                }
+            }
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        portraitContainer.addView(portraitImageView)
+
+        val heroInfoComposeView = ComposeView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+            ).apply {
+                leftMargin = (14 * density).toInt()
+                bottomMargin = (4 * density).toInt()
+            }
+            setContent {
+                CinematicTheme {
+                    ActorHeroInfo(
+                        displayName = personDetailsState.value?.name?.takeIf { it.isNotBlank() } ?: initialName,
+                        initialCharacter = initialCharacter,
+                        personDetails = personDetailsState.value
+                    )
+                }
+            }
+        }
+
+        heroRow.addView(portraitContainer)
+        heroRow.addView(heroInfoComposeView)
+
+        // 3. Compose Body Content (inside NestedScrollView - no nested LazyColumn)
+        val bodyComposeView = ComposeView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            setContent {
+                CinematicTheme {
+                    ActorDetailBody(
+                        initialName = initialName,
+                        initialProfilePath = initialProfilePath,
+                        personDetails = personDetailsState.value,
+                        awards = awardsState.value,
+                        isAwardsLoading = isAwardsLoadingState.value,
+                        isLoading = isLoadingState.value,
+                        errorMessage = errorMessageState.value,
+                        isBioFallbackEnglish = isBioFallbackEnglishState.value,
+                        lightboxInitialIndex = lightboxInitialIndexState.value,
+                        onOpenLightbox = { idx -> lightboxInitialIndexState.value = idx },
+                        onDismissLightbox = { lightboxInitialIndexState.value = null },
+                        onRetryClick = { loadPersonData() },
+                        onMovieClick = { movie, sharedView, transitionName ->
+                            openMovieDetail(movie, sharedView, transitionName)
+                        },
+                        onOpenExternalUrl = { url -> openExternalLink(url) }
+                    )
+                }
+            }
+        }
+
+        mainContainer.addView(headerFrameLayout)
+        mainContainer.addView(heroRow)
+        mainContainer.addView(bodyComposeView)
+        nestedScrollView.addView(mainContainer)
+
+        // 4. Pinned Sticky Top Bar + Floating Glassmorphic Back Button
+        val topBarComposeView = ComposeView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP
+            )
+            setContent {
+                CinematicTheme {
+                    ActorStickyTopBar(
+                        title = personDetailsState.value?.name?.takeIf { it.isNotBlank() } ?: initialName,
+                        showTitleBar = isScrolledPastHeroState.value,
+                        onBackClick = { navigateBackWithTransition() }
+                    )
+                }
+            }
+        }
+
+        rootFrameLayout.addView(nestedScrollView)
+        rootFrameLayout.addView(topBarComposeView)
+
+        setContentView(rootFrameLayout)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                navigateBackWithTransition()
+            }
+        })
+
+        // Load initial portrait immediately to power the shared-element enter transition
+        loadPortraitImage(initialProfilePath, notifyTransitionReady = true)
+        if (!initialProfilePath.isNullOrBlank()) {
+            loadBackdropImage("https://image.tmdb.org/t/p/w780$initialProfilePath", crossFade = false)
         }
 
         if (personId > 0) {
@@ -245,6 +521,68 @@ class ActorDetailActivity : AppCompatActivity() {
             isLoadingState.value = false
             errorMessageState.value = getString(R.string.actor_error_loading)
         }
+    }
+
+    private fun loadPortraitImage(profilePath: String?, notifyTransitionReady: Boolean) {
+        if (!::portraitImageView.isInitialized) return
+        if (!profilePath.isNullOrBlank()) {
+            if (loadedPortraitPath == profilePath && portraitImageView.drawable != null) {
+                if (notifyTransitionReady) startPostponedTransitionSafely()
+                return
+            }
+            loadedPortraitPath = profilePath
+            val portraitUrl = "https://image.tmdb.org/t/p/w500$profilePath"
+            val thumbUrl = "https://image.tmdb.org/t/p/w342$profilePath"
+            val requestManager = Glide.with(this)
+            requestManager
+                .load(portraitUrl)
+                .thumbnail(requestManager.load(thumbUrl))
+                .diskCacheStrategy(DiskCacheStrategy.ALL)
+                .placeholder(R.drawable.ic_default_profile)
+                .error(R.drawable.ic_default_profile)
+                .listener(object : RequestListener<Drawable> {
+                    override fun onLoadFailed(
+                        e: GlideException?,
+                        model: Any?,
+                        target: Target<Drawable>,
+                        isFirstResource: Boolean
+                    ): Boolean {
+                        ensurePortraitVisible()
+                        if (notifyTransitionReady) startPostponedTransitionSafely()
+                        return false
+                    }
+
+                    override fun onResourceReady(
+                        resource: Drawable,
+                        model: Any,
+                        target: Target<Drawable>,
+                        dataSource: DataSource,
+                        isFirstResource: Boolean
+                    ): Boolean {
+                        ensurePortraitVisible()
+                        if (notifyTransitionReady) startPostponedTransitionSafely()
+                        return false
+                    }
+                })
+                .into(portraitImageView)
+        } else {
+            loadedPortraitPath = null
+            portraitImageView.setImageResource(R.drawable.ic_default_profile)
+            ensurePortraitVisible()
+            if (notifyTransitionReady) startPostponedTransitionSafely()
+        }
+    }
+
+    private fun loadBackdropImage(url: String?, crossFade: Boolean) {
+        if (!::backdropImageView.isInitialized || url.isNullOrBlank() || loadedBackdropUrl == url) return
+        loadedBackdropUrl = url
+        val request = Glide.with(this)
+            .load(url)
+            .diskCacheStrategy(DiskCacheStrategy.ALL)
+        if (crossFade) {
+            request.transition(DrawableTransitionOptions.withCrossFade(300))
+        }
+        request.into(backdropImageView)
     }
 
     private fun loadPersonData() {
@@ -283,6 +621,21 @@ class ActorDetailActivity : AppCompatActivity() {
                     personDetailsState.value = details
                     isLoadingState.value = false
 
+                    // Only reload portrait if TMDB returned a different profilePath than initial
+                    if (!details.profilePath.isNullOrBlank() && details.profilePath != loadedPortraitPath) {
+                        loadPortraitImage(details.profilePath, notifyTransitionReady = false)
+                    }
+
+                    // Upgrade backdrop to top known-for movie still if available
+                    val topBackdrop = PersonUtils.extractKnownForMovies(details.movieCredits?.cast, limit = 5)
+                        .firstOrNull { !it.backdropPath.isNullOrBlank() }?.backdropPath
+                    if (!topBackdrop.isNullOrBlank()) {
+                        loadBackdropImage("https://image.tmdb.org/t/p/w780$topBackdrop", crossFade = true)
+                    }
+
+                    // Fetch awards & Oscars from Wikidata
+                    fetchAwards(details, tmdbLang)
+
                     if (tmdbLang.startsWith("es", ignoreCase = true) && details.biography.isNullOrBlank()) {
                         fetchEnglishBiographyFallback(tmdbService, apiKey, details)
                     }
@@ -297,6 +650,26 @@ class ActorDetailActivity : AppCompatActivity() {
                 errorMessageState.value = t.localizedMessage ?: getString(R.string.actor_error_loading)
             }
         })
+    }
+
+    private fun fetchAwards(details: PersonDetails, tmdbLang: String) {
+        val wikidataId = details.externalIds?.wikidataId
+        val imdbId = details.externalIds?.imdbId ?: details.imdbId
+        if (wikidataId.isNullOrBlank() && imdbId.isNullOrBlank()) {
+            awardsState.value = emptyList()
+            isAwardsLoadingState.value = false
+            return
+        }
+
+        isAwardsLoadingState.value = true
+        WikidataAwardsClient.fetchAwards(
+            wikidataId = wikidataId,
+            imdbId = imdbId,
+            languageCode = tmdbLang
+        ) { awards ->
+            awardsState.value = awards
+            isAwardsLoadingState.value = false
+        }
     }
 
     private fun fetchEnglishBiographyFallback(
@@ -356,26 +729,284 @@ class ActorDetailActivity : AppCompatActivity() {
 private val GoldAccent = Color(0xFFF5C518)
 private val GoldAccentLightTheme = Color(0xFF9C6F00)
 private const val INITIAL_FILMOGRAPHY_LIMIT = 10
+private const val INITIAL_AWARDS_LIMIT = 3
 
-@OptIn(ExperimentalFoundationApi::class)
+private enum class FilmographyTab {
+    CAST,
+    DIRECTING,
+    CREW
+}
+
+private fun buildGalleryPaths(details: PersonDetails?, initialProfilePath: String?): List<String> {
+    val primary = details?.profilePath ?: initialProfilePath
+    val paths = details?.images?.profiles
+        .orEmpty()
+        .mapNotNull { it.filePath?.takeIf(String::isNotBlank) }
+        .distinct()
+    return if (paths.isEmpty() && !primary.isNullOrBlank()) listOf(primary) else paths
+}
+
 @Composable
-private fun ActorDetailScreen(
+private fun ActorStickyTopBar(
+    title: String,
+    showTitleBar: Boolean,
+    onBackClick: () -> Unit
+) {
+    Box(modifier = Modifier.fillMaxWidth()) {
+        AnimatedVisibility(
+            visible = showTitleBar,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.background.copy(alpha = 0.94f),
+                tonalElevation = 4.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(start = 70.dp, end = 16.dp, top = 14.dp, bottom = 14.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .padding(start = 16.dp, top = 10.dp)
+                .size(42.dp)
+                .clip(CircleShape)
+                .background(Color(0x8C0F0E13))
+                .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                .clickable(onClick = onBackClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_arrow_back),
+                contentDescription = stringResource(R.string.back_arrow_desc),
+                tint = Color.White,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ActorHeroInfo(
+    displayName: String,
+    initialCharacter: String?,
+    personDetails: PersonDetails?
+) {
+    val context = LocalContext.current
+    val isDark = isSystemInDarkTheme()
+    val goldTextColor = if (isDark) GoldAccent else GoldAccentLightTheme
+    val langCode = LanguageManager.getLanguage(context)
+    val displayLocale = remember(langCode) {
+        if (langCode == "es") Locale.forLanguageTag("es-ES") else Locale.US
+    }
+
+    val roles = remember(
+        personDetails?.knownForDepartment,
+        personDetails?.movieCredits?.cast,
+        personDetails?.movieCredits?.crew
+    ) {
+        PersonUtils.extractCareerRoles(
+            knownForDepartment = personDetails?.knownForDepartment,
+            cast = personDetails?.movieCredits?.cast,
+            crew = personDetails?.movieCredits?.crew,
+            maxRoles = 3
+        )
+    }
+    val isFemale = personDetails?.gender == 1
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = displayName,
+            style = MaterialTheme.typography.headlineSmall.copy(
+                fontWeight = FontWeight.ExtraBold,
+                lineHeight = 28.sp
+            ),
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        if (!initialCharacter.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = initialCharacter,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Multi-Role Badges + Popularity Badge
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.horizontalScroll(rememberScrollState())
+        ) {
+            if (roles.isNotEmpty()) {
+                roles.forEach { role ->
+                    val roleLabel = localizedCareerRole(role, isFemale, personDetails?.knownForDepartment)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(
+                                if (isDark) Color.White.copy(alpha = 0.12f)
+                                else MaterialTheme.colorScheme.surfaceVariant
+                            )
+                            .border(
+                                1.dp,
+                                if (isDark) Color.White.copy(alpha = 0.14f)
+                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+                                RoundedCornerShape(8.dp)
+                            )
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = roleLabel,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            val popularity = personDetails?.popularity ?: 0.0
+            if (popularity > 0.0) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(GoldAccent.copy(alpha = if (isDark) 0.16f else 0.18f))
+                        .border(1.dp, GoldAccent.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_star_filled),
+                        contentDescription = null,
+                        tint = goldTextColor,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = stringResource(
+                            R.string.actor_popularity_badge,
+                            String.format(displayLocale, "%.1f", popularity)
+                        ),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = goldTextColor,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        val formattedBirth = remember(personDetails?.birthday, displayLocale) {
+            PersonUtils.formatPersonDate(personDetails?.birthday, displayLocale)
+        }
+        val formattedDeath = remember(personDetails?.deathday, displayLocale) {
+            PersonUtils.formatPersonDate(personDetails?.deathday, displayLocale)
+        }
+        val age = remember(personDetails?.birthday, personDetails?.deathday) {
+            PersonUtils.calculateAge(personDetails?.birthday, personDetails?.deathday)
+        }
+
+        if (!formattedBirth.isNullOrBlank()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.DateRange,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                val ageSuffix = if (age != null) {
+                    " (${stringResource(R.string.actor_age_years, age)})"
+                } else ""
+                Text(
+                    text = formattedBirth + ageSuffix,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        if (!formattedDeath.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "${stringResource(R.string.actor_died)}: $formattedDeath",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        val birthplace = personDetails?.placeOfBirth?.takeIf { it.isNotBlank() }
+        if (birthplace != null) {
+            Spacer(modifier = Modifier.height(3.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.LocationOn,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = birthplace,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActorDetailBody(
     initialName: String,
     initialProfilePath: String?,
-    initialCharacter: String?,
-    portraitTransitionName: String,
     personDetails: PersonDetails?,
+    awards: List<PersonAward>,
+    isAwardsLoading: Boolean,
     isLoading: Boolean,
     errorMessage: String?,
     isBioFallbackEnglish: Boolean,
-    onPortraitReady: () -> Unit,
-    onBackClick: () -> Unit,
+    lightboxInitialIndex: Int?,
+    onOpenLightbox: (Int) -> Unit,
+    onDismissLightbox: () -> Unit,
     onRetryClick: () -> Unit,
     onMovieClick: (Movie, View?, String) -> Unit,
     onOpenExternalUrl: (String) -> Unit
 ) {
-    val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
     val isDark = isSystemInDarkTheme()
     val goldTextColor = if (isDark) GoldAccent else GoldAccentLightTheme
     val cardBorderColor = if (isDark) {
@@ -389,44 +1020,17 @@ private fun ActorDetailScreen(
         MaterialTheme.colorScheme.surface
     }
 
-    val listState = rememberLazyListState()
-    val handleBackNavigation: () -> Unit = {
-        if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
-            coroutineScope.launch {
-                listState.scrollToItem(0)
-                onBackClick()
-            }
-        } else {
-            onBackClick()
-        }
-    }
-
-    BackHandler(onBack = handleBackNavigation)
-
-    val showStickyTopBar by remember {
-        derivedStateOf {
-            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 380
-        }
-    }
-
     val displayName = personDetails?.name?.takeIf { it.isNotBlank() } ?: initialName
-    val primaryProfilePath = personDetails?.profilePath ?: initialProfilePath
-    val langCode = LanguageManager.getLanguage(context)
-    val displayLocale = remember(langCode) {
-        if (langCode == "es") Locale.forLanguageTag("es-ES") else Locale.US
-    }
-
-    val knownForMovies = remember(personDetails?.movieCredits?.cast) {
-        PersonUtils.extractKnownForMovies(personDetails?.movieCredits?.cast, limit = 10)
-    }
-
+    val isFemale = personDetails?.gender == 1
     val castCredits = personDetails?.movieCredits?.cast
     val crewCredits = personDetails?.movieCredits?.crew
 
+    val knownForMovies = remember(castCredits) {
+        PersonUtils.extractKnownForMovies(castCredits, limit = 10)
+    }
     val stats = remember(castCredits, crewCredits) {
         PersonUtils.computeCareerStats(castCredits, crewCredits)
     }
-
     val externalLinks = remember(personDetails?.externalIds, personDetails?.imdbId, personDetails?.homepage) {
         PersonUtils.buildExternalLinks(
             externalIds = personDetails?.externalIds,
@@ -434,821 +1038,474 @@ private fun ActorDetailScreen(
             homepage = personDetails?.homepage
         )
     }
-
-    val galleryPaths = remember(personDetails?.images?.profiles, primaryProfilePath) {
-        val paths = personDetails?.images?.profiles
-            .orEmpty()
-            .mapNotNull { it.filePath?.takeIf(String::isNotBlank) }
-            .distinct()
-        if (paths.isEmpty() && !primaryProfilePath.isNullOrBlank()) {
-            listOf(primaryProfilePath)
-        } else {
-            paths
-        }
+    val imdbUrl = remember(externalLinks) {
+        externalLinks.firstOrNull { it.platform == SocialPlatform.IMDB }?.url
+    }
+    val galleryPaths = remember(personDetails?.images?.profiles, personDetails?.profilePath, initialProfilePath) {
+        buildGalleryPaths(personDetails, initialProfilePath)
     }
 
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Cast, 1 = Crew
+    var selectedTab by rememberSaveable { mutableStateOf(FilmographyTab.CAST) }
     var selectedSort by rememberSaveable { mutableStateOf(FilmographySort.YEAR_DESC) }
     var filmographySearchQuery by rememberSaveable { mutableStateOf("") }
     var showAllFilmography by rememberSaveable { mutableStateOf(false) }
     var bioExpanded by rememberSaveable { mutableStateOf(false) }
-    var lightboxInitialIndex by remember { mutableStateOf<Int?>(null) }
+    var awardsExpanded by rememberSaveable { mutableStateOf(false) }
 
     val sortedCast = remember(castCredits, selectedSort) {
         PersonUtils.deduplicateAndSortCast(castCredits, selectedSort)
     }
+    val sortedDirecting = remember(crewCredits, selectedSort) {
+        PersonUtils.extractDirectedCredits(crewCredits, selectedSort)
+    }
     val sortedCrew = remember(crewCredits, selectedSort) {
         PersonUtils.deduplicateAndSortCrew(crewCredits, selectedSort)
     }
+
     val filteredCast = remember(sortedCast, filmographySearchQuery) {
         PersonUtils.filterCastCredits(sortedCast, filmographySearchQuery)
+    }
+    val filteredDirecting = remember(sortedDirecting, filmographySearchQuery) {
+        PersonUtils.filterCrewCredits(sortedDirecting, filmographySearchQuery)
     }
     val filteredCrew = remember(sortedCrew, filmographySearchQuery) {
         PersonUtils.filterCrewCredits(sortedCrew, filmographySearchQuery)
     }
 
-    val backdropUrl = remember(knownForMovies, primaryProfilePath) {
-        val movieBackdrop = knownForMovies.firstOrNull { !it.backdropPath.isNullOrBlank() }?.backdropPath
-        when {
-            !movieBackdrop.isNullOrBlank() -> "https://image.tmdb.org/t/p/w780$movieBackdrop"
-            !primaryProfilePath.isNullOrBlank() -> "https://image.tmdb.org/t/p/w780$primaryProfilePath"
-            else -> null
-        }
+    val hasDirectingTab = sortedDirecting.isNotEmpty()
+    val effectiveTab = if (selectedTab == FilmographyTab.DIRECTING && !hasDirectingTab) {
+        FilmographyTab.CAST
+    } else {
+        selectedTab
     }
 
-    Box(
+    Column(
         modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(bottom = 32.dp)
     ) {
-        LazyColumn(
-            state = listState,
-            contentPadding = PaddingValues(bottom = 32.dp),
-            modifier = Modifier
-                .fillMaxSize()
-                .navigationBarsPadding()
-        ) {
-            // 1. Atmospheric Backdrop + Overlapping Hero Portrait & Bio Header
-            item {
-                ActorHeroHeader(
-                    displayName = displayName,
-                    backdropUrl = backdropUrl,
-                    profilePath = primaryProfilePath,
-                    portraitTransitionName = portraitTransitionName,
-                    initialCharacter = initialCharacter,
-                    personDetails = personDetails,
-                    displayLocale = displayLocale,
-                    goldTextColor = goldTextColor,
-                    isDark = isDark,
-                    onPortraitReady = onPortraitReady,
-                    onPortraitClick = {
-                        if (galleryPaths.isNotEmpty()) {
-                            val idx = if (!primaryProfilePath.isNullOrBlank()) {
-                                galleryPaths.indexOf(primaryProfilePath).coerceAtLeast(0)
-                            } else 0
-                            lightboxInitialIndex = idx
-                        }
-                    }
-                )
-            }
-
-            // Error state banner with retry
-            if (errorMessage != null && personDetails == null) {
-                item {
-                    ErrorStateCard(
-                        message = errorMessage,
-                        onRetryClick = onRetryClick,
-                        cardContainerColor = cardContainerColor,
-                        cardBorderColor = cardBorderColor,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp)
-                    )
-                }
-            }
-
-            // 2. Career Stats Strip (4 tonal glass cards)
-            item {
-                Spacer(modifier = Modifier.height(16.dp))
-                if (isLoading && personDetails == null) {
-                    StatsSkeletonRow(modifier = Modifier.padding(horizontal = 16.dp))
-                } else {
-                    CareerStatsRow(
-                        stats = stats,
-                        popularity = personDetails?.popularity ?: 0.0,
-                        cardContainerColor = cardContainerColor,
-                        cardBorderColor = cardBorderColor,
-                        goldTextColor = goldTextColor,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                }
-            }
-
-            // 3. External Links Row (IMDb · Awards & Oscars + Socials + Website)
-            if (externalLinks.isNotEmpty()) {
-                item {
-                    Spacer(modifier = Modifier.height(14.dp))
-                    ExternalLinksRow(
-                        links = externalLinks,
-                        isDark = isDark,
-                        cardContainerColor = cardContainerColor,
-                        cardBorderColor = cardBorderColor,
-                        goldTextColor = goldTextColor,
-                        onOpenUrl = onOpenExternalUrl
-                    )
-                }
-            }
-
-            // 4. Biography Glass Card + Also Known As
-            item {
-                Spacer(modifier = Modifier.height(18.dp))
-                if (isLoading && personDetails == null) {
-                    BiographySkeletonCard(modifier = Modifier.padding(horizontal = 16.dp))
-                } else if (personDetails != null) {
-                    BiographyCard(
-                        biography = personDetails.biography,
-                        alsoKnownAs = personDetails.alsoKnownAs,
-                        isEnglishFallback = isBioFallbackEnglish,
-                        expanded = bioExpanded,
-                        onToggleExpand = { bioExpanded = !bioExpanded },
-                        cardContainerColor = cardContainerColor,
-                        cardBorderColor = cardBorderColor,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                }
-            }
-
-            // 5. Known For Carousel
-            if (knownForMovies.isNotEmpty()) {
-                item {
-                    Spacer(modifier = Modifier.height(24.dp))
-                    ActorSectionHeader(
-                        title = stringResource(R.string.actor_known_for_title),
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        items(knownForMovies, key = { "known_${it.id}" }) { credit ->
-                            KnownForMovieCard(
-                                credit = credit,
-                                onClick = { sharedView, tName ->
-                                    onMovieClick(credit.toMovie(), sharedView, tName)
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 6. Photo Gallery Strip (only when there are multiple photos)
-            if (galleryPaths.size > 1) {
-                item {
-                    Spacer(modifier = Modifier.height(24.dp))
-                    ActorSectionHeader(
-                        title = stringResource(R.string.actor_photo_gallery_title),
-                        trailingLabel = stringResource(R.string.actor_tap_to_inspect),
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        itemsIndexed(galleryPaths, key = { idx, path -> "photo_${idx}_$path" }) { index, filePath ->
-                            Box(
-                                modifier = Modifier
-                                    .width(104.dp)
-                                    .height(142.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .border(1.dp, cardBorderColor, RoundedCornerShape(12.dp))
-                                    .clickable { lightboxInitialIndex = index }
-                            ) {
-                                AsyncImage(
-                                    model = "https://image.tmdb.org/t/p/w342$filePath",
-                                    contentDescription = displayName,
-                                    contentScale = ContentScale.Crop,
-                                    placeholder = painterResource(R.drawable.ic_default_profile),
-                                    error = painterResource(R.drawable.ic_default_profile),
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 7. Full Filmography Header, Tabs & Sort Controls
-            if (personDetails != null) {
-                item {
-                    Spacer(modifier = Modifier.height(26.dp))
-                    ActorSectionHeader(
-                        title = stringResource(R.string.actor_full_filmography_title),
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    FilmographyControls(
-                        searchQuery = filmographySearchQuery,
-                        selectedTab = selectedTab,
-                        castCount = filteredCast.size,
-                        crewCount = filteredCrew.size,
-                        selectedSort = selectedSort,
-                        cardContainerColor = cardContainerColor,
-                        cardBorderColor = cardBorderColor,
-                        onSearchQueryChange = { query ->
-                            filmographySearchQuery = query
-                            showAllFilmography = false
-                        },
-                        onSelectTab = {
-                            selectedTab = it
-                            showAllFilmography = false
-                        },
-                        onSelectSort = { selectedSort = it },
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                }
-
-                val isSearching = filmographySearchQuery.isNotBlank()
-                val isCastTab = selectedTab == 0
-                val totalCount = if (isCastTab) filteredCast.size else filteredCrew.size
-
-                if (totalCount == 0) {
-                    item {
-                        Card(
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(containerColor = cardContainerColor),
-                            border = BorderStroke(1.dp, cardBorderColor),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                horizontalAlignment = if (isSearching) Alignment.CenterHorizontally else Alignment.Start
-                            ) {
-                                Text(
-                                    text = if (isSearching) {
-                                        stringResource(R.string.actor_filmography_search_empty, filmographySearchQuery.trim())
-                                    } else {
-                                        stringResource(R.string.actor_no_filmography)
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = if (isSearching) TextAlign.Center else TextAlign.Start
-                                )
-                                if (isSearching) {
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    OutlinedButton(
-                                        onClick = { filmographySearchQuery = "" },
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f))
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.actor_filmography_clear_search),
-                                            color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 13.sp
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else if (isCastTab) {
-                    val displayedCast = if (showAllFilmography || isSearching) {
-                        filteredCast
-                    } else {
-                        filteredCast.take(INITIAL_FILMOGRAPHY_LIMIT)
-                    }
-                    items(displayedCast, key = { "cast_${it.id}" }) { credit ->
-                        FilmographyRowCard(
-                            title = credit.title ?: credit.originalTitle.orEmpty(),
-                            releaseDate = credit.releaseDate,
-                            subtitle = credit.character ?: stringResource(R.string.actor_role_unknown),
-                            posterPath = credit.posterPath,
-                            transitionName = "actorFilmographyPoster_cast_${credit.id}",
-                            voteAverage = credit.voteAverage,
-                            voteCount = credit.voteCount,
-                            cardContainerColor = cardContainerColor,
-                            cardBorderColor = cardBorderColor,
-                            goldTextColor = goldTextColor,
-                            isDark = isDark,
-                            onClick = { sharedView, tName ->
-                                onMovieClick(credit.toMovie(), sharedView, tName)
-                            },
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                        )
-                    }
-                } else {
-                    val displayedCrew = if (showAllFilmography || isSearching) {
-                        filteredCrew
-                    } else {
-                        filteredCrew.take(INITIAL_FILMOGRAPHY_LIMIT)
-                    }
-                    items(displayedCrew, key = { "crew_${it.id}" }) { credit ->
-                        FilmographyRowCard(
-                            title = credit.title ?: credit.originalTitle.orEmpty(),
-                            releaseDate = credit.releaseDate,
-                            subtitle = credit.job ?: credit.department.orEmpty(),
-                            posterPath = credit.posterPath,
-                            transitionName = "actorFilmographyPoster_crew_${credit.id}",
-                            voteAverage = credit.voteAverage,
-                            voteCount = credit.voteCount,
-                            cardContainerColor = cardContainerColor,
-                            cardBorderColor = cardBorderColor,
-                            goldTextColor = goldTextColor,
-                            isDark = isDark,
-                            onClick = { sharedView, tName ->
-                                onMovieClick(credit.toMovie(), sharedView, tName)
-                            },
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-
-                if (!isSearching && totalCount > INITIAL_FILMOGRAPHY_LIMIT) {
-                    item {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        OutlinedButton(
-                            onClick = { showAllFilmography = !showAllFilmography },
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, cardBorderColor),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = cardContainerColor,
-                                contentColor = MaterialTheme.colorScheme.onBackground
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp)
-                                .height(46.dp)
-                        ) {
-                            Text(
-                                text = if (showAllFilmography) {
-                                    stringResource(R.string.actor_show_less)
-                                } else {
-                                    stringResource(R.string.actor_show_all, totalCount)
-                                },
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp
-                            )
-                        }
-                    }
-                }
-            }
+        if (errorMessage != null && personDetails == null) {
+            ErrorStateCard(
+                message = errorMessage,
+                onRetryClick = onRetryClick,
+                cardContainerColor = cardContainerColor,
+                cardBorderColor = cardBorderColor,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp)
+            )
         }
 
-        // Sticky Top Scrim & Title when scrolled past hero
-        AnimatedVisibility(
-            visible = showStickyTopBar,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.TopCenter)
-        ) {
-            Surface(
-                color = MaterialTheme.colorScheme.background.copy(alpha = 0.92f),
-                tonalElevation = 4.dp,
+        // 1. Differentiated Career Stats Strip
+        Spacer(modifier = Modifier.height(16.dp))
+        if (isLoading && personDetails == null) {
+            StatsSkeletonRow(modifier = Modifier.padding(horizontal = 16.dp))
+        } else {
+            CareerStatsRow(
+                stats = stats,
+                isFemale = isFemale,
+                awardsCount = awards.size,
+                cardContainerColor = cardContainerColor,
+                cardBorderColor = cardBorderColor,
+                goldTextColor = goldTextColor,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+        }
+
+        // 2. External Links Row
+        if (externalLinks.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(14.dp))
+            ExternalLinksRow(
+                links = externalLinks,
+                isDark = isDark,
+                cardContainerColor = cardContainerColor,
+                cardBorderColor = cardBorderColor,
+                goldTextColor = goldTextColor,
+                onOpenUrl = onOpenExternalUrl
+            )
+        }
+
+        // 3. Awards & Honors Section (Right Before Biography)
+        if (isAwardsLoading && awards.isEmpty()) {
+            Spacer(modifier = Modifier.height(18.dp))
+            AwardsSkeletonCard(modifier = Modifier.padding(horizontal = 16.dp))
+        } else if (awards.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(18.dp))
+            AwardsCard(
+                awards = awards,
+                expanded = awardsExpanded,
+                onToggleExpand = { awardsExpanded = !awardsExpanded },
+                imdbUrl = imdbUrl,
+                onOpenUrl = onOpenExternalUrl,
+                isDark = isDark,
+                goldTextColor = goldTextColor,
+                cardContainerColor = cardContainerColor,
+                cardBorderColor = cardBorderColor,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+        }
+
+        // 4. Biography Card
+        Spacer(modifier = Modifier.height(18.dp))
+        if (isLoading && personDetails == null) {
+            BiographySkeletonCard(modifier = Modifier.padding(horizontal = 16.dp))
+        } else if (personDetails != null) {
+            BiographyCard(
+                biography = personDetails.biography,
+                alsoKnownAs = personDetails.alsoKnownAs,
+                isEnglishFallback = isBioFallbackEnglish,
+                expanded = bioExpanded,
+                onToggleExpand = { bioExpanded = !bioExpanded },
+                cardContainerColor = cardContainerColor,
+                cardBorderColor = cardBorderColor,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+        }
+
+        // 5. Known For Carousel (no "Más conocidas" trailing label)
+        if (knownForMovies.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(24.dp))
+            ActorSectionHeader(
+                title = stringResource(R.string.actor_known_for_title),
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(start = 70.dp, end = 16.dp, top = 14.dp, bottom = 14.dp)
-                ) {
-                    Text(
-                        text = displayName,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                items(knownForMovies, key = { "known_${it.id}" }) { credit ->
+                    KnownForMovieCard(
+                        credit = credit,
+                        onClick = { sharedView, tName ->
+                            onMovieClick(credit.toMovie(), sharedView, tName)
+                        }
                     )
                 }
             }
         }
 
-        // Floating Circular Glassmorphic Back Button
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .statusBarsPadding()
-                .padding(start = 16.dp, top = 10.dp)
-                .size(42.dp)
-                .clip(CircleShape)
-                .background(Color(0x8C0F0E13))
-                .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-                .clickable(onClick = handleBackNavigation),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_arrow_back),
-                contentDescription = stringResource(R.string.back_arrow_desc),
-                tint = Color.White,
-                modifier = Modifier.size(20.dp)
+        // 6. Photo Gallery Strip
+        if (galleryPaths.size > 1) {
+            Spacer(modifier = Modifier.height(24.dp))
+            ActorSectionHeader(
+                title = stringResource(R.string.actor_photo_gallery_title),
+                trailingLabel = stringResource(R.string.actor_tap_to_inspect),
+                modifier = Modifier.padding(horizontal = 16.dp)
             )
-        }
-
-        // Full-Screen Photo Lightbox Dialog
-        val activeIndex = lightboxInitialIndex
-        if (activeIndex != null && galleryPaths.isNotEmpty()) {
-            PhotoGalleryLightboxDialog(
-                photos = galleryPaths,
-                initialIndex = activeIndex,
-                personName = displayName,
-                onDismiss = { lightboxInitialIndex = null }
-            )
-        }
-    }
-}
-
-@Composable
-private fun ActorHeroHeader(
-    displayName: String,
-    backdropUrl: String?,
-    profilePath: String?,
-    portraitTransitionName: String,
-    initialCharacter: String?,
-    personDetails: PersonDetails?,
-    displayLocale: Locale,
-    goldTextColor: Color,
-    isDark: Boolean,
-    onPortraitReady: () -> Unit,
-    onPortraitClick: () -> Unit
-) {
-    val bgColor = MaterialTheme.colorScheme.background
-    val heroHeight = 260.dp
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            // Atmospheric Backdrop Image
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(heroHeight)
+            Spacer(modifier = Modifier.height(12.dp))
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                if (!backdropUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = backdropUrl,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
+                itemsIndexed(galleryPaths, key = { idx, path -> "photo_${idx}_$path" }) { index, filePath ->
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
-                                        bgColor
-                                    )
-                                )
-                            )
-                    )
-                }
-
-                // Multi-stop vertical gradient fade into background
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0.0f to Color.Black.copy(alpha = 0.45f),
-                                    0.45f to bgColor.copy(alpha = 0.55f),
-                                    0.85f to bgColor.copy(alpha = 0.92f),
-                                    1.0f to bgColor
-                                )
-                            )
-                        )
-                )
-            }
-
-            // Overlapping Portrait & Actor Info Row
-            Row(
-                verticalAlignment = Alignment.Bottom,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .padding(top = 132.dp)
-            ) {
-                // Portrait Card with subtle crimson border glow
-                Box(
-                    modifier = Modifier
-                        .width(126.dp)
-                        .height(178.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .border(
-                            width = 1.5.dp,
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-                            shape = RoundedCornerShape(16.dp)
-                        )
-                        .clickable(onClick = onPortraitClick)
-                ) {
-                    val portraitUrl = if (!profilePath.isNullOrBlank()) {
-                        "https://image.tmdb.org/t/p/w500$profilePath"
-                    } else null
-                    val thumbUrl = if (!profilePath.isNullOrBlank()) {
-                        "https://image.tmdb.org/t/p/w342$profilePath"
-                    } else null
-                    AndroidView(
-                        factory = { ctx ->
-                            val density = ctx.resources.displayMetrics.density
-                            ImageView(ctx).apply {
-                                scaleType = ImageView.ScaleType.CENTER_CROP
-                                transitionName = portraitTransitionName
-                                isClickable = false
-                                isFocusable = false
-                                clipToOutline = true
-                                outlineProvider = object : ViewOutlineProvider() {
-                                    override fun getOutline(v: View, outline: Outline) {
-                                        outline.setRoundRect(0, 0, v.width, v.height, 16f * density)
-                                    }
-                                }
-                            }
-                        },
-                        update = { imageView ->
-                            imageView.transitionName = portraitTransitionName
-                            imageView.visibility = View.VISIBLE
-                            imageView.alpha = 1f
-                            if (!portraitUrl.isNullOrEmpty()) {
-                                if (imageView.tag != portraitUrl || imageView.drawable == null) {
-                                    imageView.tag = portraitUrl
-                                    val requestManager = Glide.with(imageView.context)
-                                    val request = requestManager
-                                        .load(portraitUrl)
-                                        .diskCacheStrategy(DiskCacheStrategy.ALL)
-                                        .placeholder(R.drawable.ic_default_profile)
-                                        .error(R.drawable.ic_default_profile)
-                                        .listener(object : RequestListener<Drawable> {
-                                            override fun onLoadFailed(
-                                                e: GlideException?,
-                                                model: Any?,
-                                                target: Target<Drawable>,
-                                                isFirstResource: Boolean
-                                            ): Boolean {
-                                                imageView.post { onPortraitReady() }
-                                                return false
-                                            }
-
-                                            override fun onResourceReady(
-                                                resource: Drawable,
-                                                model: Any,
-                                                target: Target<Drawable>,
-                                                dataSource: DataSource,
-                                                isFirstResource: Boolean
-                                            ): Boolean {
-                                                imageView.post { onPortraitReady() }
-                                                return false
-                                            }
-                                        })
-                                    if (!thumbUrl.isNullOrEmpty()) {
-                                        request.thumbnail(requestManager.load(thumbUrl)).into(imageView)
-                                    } else {
-                                        request.into(imageView)
-                                    }
-                                }
-                            } else {
-                                imageView.tag = null
-                                imageView.setImageResource(R.drawable.ic_default_profile)
-                                imageView.post { onPortraitReady() }
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(14.dp))
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(bottom = 4.dp)
-                ) {
-                    Text(
-                        text = displayName,
-                        style = MaterialTheme.typography.headlineSmall.copy(
-                            fontWeight = FontWeight.ExtraBold,
-                            lineHeight = 28.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    if (!initialCharacter.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = initialCharacter,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    // Department + Popularity Pills
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                            .width(104.dp)
+                            .height(142.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .border(1.dp, cardBorderColor, RoundedCornerShape(12.dp))
+                            .clickable { onOpenLightbox(index) }
                     ) {
-                        val departmentLabel = localizedDepartment(personDetails?.knownForDepartment)
-                        if (!departmentLabel.isNullOrBlank()) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(
-                                        if (isDark) Color.White.copy(alpha = 0.12f)
-                                        else MaterialTheme.colorScheme.surfaceVariant
-                                    )
-                                    .border(
-                                        1.dp,
-                                        if (isDark) Color.White.copy(alpha = 0.14f)
-                                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
-                                        RoundedCornerShape(8.dp)
-                                    )
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = departmentLabel,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
-                            }
-                        }
-
-                        val popularity = personDetails?.popularity ?: 0.0
-                        if (popularity > 0.0) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(GoldAccent.copy(alpha = if (isDark) 0.16f else 0.18f))
-                                    .border(1.dp, GoldAccent.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_star_filled),
-                                    contentDescription = null,
-                                    tint = goldTextColor,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text(
-                                    text = stringResource(
-                                        R.string.actor_popularity_badge,
-                                        String.format(displayLocale, "%.1f", popularity)
-                                    ),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = goldTextColor
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    // Birth / Death + Age
-                    val formattedBirth = remember(personDetails?.birthday, displayLocale) {
-                        PersonUtils.formatPersonDate(personDetails?.birthday, displayLocale)
-                    }
-                    val formattedDeath = remember(personDetails?.deathday, displayLocale) {
-                        PersonUtils.formatPersonDate(personDetails?.deathday, displayLocale)
-                    }
-                    val age = remember(personDetails?.birthday, personDetails?.deathday) {
-                        PersonUtils.calculateAge(personDetails?.birthday, personDetails?.deathday)
-                    }
-
-                    if (!formattedBirth.isNullOrBlank()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.DateRange,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            val ageSuffix = if (age != null) {
-                                " (${stringResource(R.string.actor_age_years, age)})"
-                            } else ""
-                            Text(
-                                text = formattedBirth + ageSuffix,
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    if (!formattedDeath.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "${stringResource(R.string.actor_died)}: $formattedDeath",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                        AsyncImage(
+                            model = "https://image.tmdb.org/t/p/w342$filePath",
+                            contentDescription = displayName,
+                            contentScale = ContentScale.Crop,
+                            placeholder = painterResource(R.drawable.ic_default_profile),
+                            error = painterResource(R.drawable.ic_default_profile),
+                            modifier = Modifier.fillMaxSize()
                         )
-                    }
-
-                    // Place of Birth
-                    val birthplace = personDetails?.placeOfBirth?.takeIf { it.isNotBlank() }
-                    if (birthplace != null) {
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.LocationOn,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = birthplace,
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
                     }
                 }
             }
         }
+
+        // 7. Full Filmography Section
+        if (personDetails != null) {
+            Spacer(modifier = Modifier.height(26.dp))
+            ActorSectionHeader(
+                title = stringResource(R.string.actor_full_filmography_title),
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            FilmographyControls(
+                searchQuery = filmographySearchQuery,
+                selectedTab = effectiveTab,
+                castCount = filteredCast.size,
+                directingCount = filteredDirecting.size,
+                crewCount = filteredCrew.size,
+                showDirectingTab = hasDirectingTab,
+                selectedSort = selectedSort,
+                cardContainerColor = cardContainerColor,
+                cardBorderColor = cardBorderColor,
+                onSearchQueryChange = { query ->
+                    filmographySearchQuery = query
+                    showAllFilmography = false
+                },
+                onSelectTab = {
+                    selectedTab = it
+                    showAllFilmography = false
+                },
+                onSelectSort = { selectedSort = it },
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+
+            val isSearching = filmographySearchQuery.isNotBlank()
+            val totalCount = when (effectiveTab) {
+                FilmographyTab.CAST -> filteredCast.size
+                FilmographyTab.DIRECTING -> filteredDirecting.size
+                FilmographyTab.CREW -> filteredCrew.size
+            }
+
+            if (totalCount == 0) {
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = cardContainerColor),
+                    border = BorderStroke(1.dp, cardBorderColor),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalAlignment = if (isSearching) Alignment.CenterHorizontally else Alignment.Start
+                    ) {
+                        Text(
+                            text = if (isSearching) {
+                                stringResource(R.string.actor_filmography_search_empty, filmographySearchQuery.trim())
+                            } else {
+                                stringResource(R.string.actor_no_filmography)
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = if (isSearching) TextAlign.Center else TextAlign.Start
+                        )
+                        if (isSearching) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = { filmographySearchQuery = "" },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f))
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.actor_filmography_clear_search),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                when (effectiveTab) {
+                    FilmographyTab.CAST -> {
+                        val displayed = if (showAllFilmography || isSearching) {
+                            filteredCast
+                        } else {
+                            filteredCast.take(INITIAL_FILMOGRAPHY_LIMIT)
+                        }
+                        displayed.forEach { credit ->
+                            FilmographyRowCard(
+                                title = credit.title ?: credit.originalTitle.orEmpty(),
+                                releaseDate = credit.releaseDate,
+                                subtitle = credit.character ?: stringResource(R.string.actor_role_unknown),
+                                posterPath = credit.posterPath,
+                                transitionName = "actorFilmographyPoster_cast_${credit.id}",
+                                voteAverage = credit.voteAverage,
+                                voteCount = credit.voteCount,
+                                cardContainerColor = cardContainerColor,
+                                cardBorderColor = cardBorderColor,
+                                goldTextColor = goldTextColor,
+                                isDark = isDark,
+                                onClick = { sharedView, tName ->
+                                    onMovieClick(credit.toMovie(), sharedView, tName)
+                                },
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    FilmographyTab.DIRECTING -> {
+                        val displayed = if (showAllFilmography || isSearching) {
+                            filteredDirecting
+                        } else {
+                            filteredDirecting.take(INITIAL_FILMOGRAPHY_LIMIT)
+                        }
+                        displayed.forEach { credit ->
+                            FilmographyRowCard(
+                                title = credit.title ?: credit.originalTitle.orEmpty(),
+                                releaseDate = credit.releaseDate,
+                                subtitle = credit.job ?: stringResource(R.string.actor_dept_directing),
+                                posterPath = credit.posterPath,
+                                transitionName = "actorFilmographyPoster_dir_${credit.id}",
+                                voteAverage = credit.voteAverage,
+                                voteCount = credit.voteCount,
+                                cardContainerColor = cardContainerColor,
+                                cardBorderColor = cardBorderColor,
+                                goldTextColor = goldTextColor,
+                                isDark = isDark,
+                                onClick = { sharedView, tName ->
+                                    onMovieClick(credit.toMovie(), sharedView, tName)
+                                },
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    FilmographyTab.CREW -> {
+                        val displayed = if (showAllFilmography || isSearching) {
+                            filteredCrew
+                        } else {
+                            filteredCrew.take(INITIAL_FILMOGRAPHY_LIMIT)
+                        }
+                        displayed.forEach { credit ->
+                            FilmographyRowCard(
+                                title = credit.title ?: credit.originalTitle.orEmpty(),
+                                releaseDate = credit.releaseDate,
+                                subtitle = credit.job ?: credit.department.orEmpty(),
+                                posterPath = credit.posterPath,
+                                transitionName = "actorFilmographyPoster_crew_${credit.id}",
+                                voteAverage = credit.voteAverage,
+                                voteCount = credit.voteCount,
+                                cardContainerColor = cardContainerColor,
+                                cardBorderColor = cardBorderColor,
+                                goldTextColor = goldTextColor,
+                                isDark = isDark,
+                                onClick = { sharedView, tName ->
+                                    onMovieClick(credit.toMovie(), sharedView, tName)
+                                },
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (!isSearching && totalCount > INITIAL_FILMOGRAPHY_LIMIT) {
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { showAllFilmography = !showAllFilmography },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, cardBorderColor),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = cardContainerColor,
+                        contentColor = MaterialTheme.colorScheme.onBackground
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .height(46.dp)
+                ) {
+                    Text(
+                        text = if (showAllFilmography) {
+                            stringResource(R.string.actor_show_less)
+                        } else {
+                            stringResource(R.string.actor_show_all, totalCount)
+                        },
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp
+                    )
+                }
+            }
+        }
+    }
+
+    if (lightboxInitialIndex != null && galleryPaths.isNotEmpty()) {
+        PhotoGalleryLightboxDialog(
+            photos = galleryPaths,
+            initialIndex = lightboxInitialIndex,
+            personName = displayName,
+            onDismiss = onDismissLightbox
+        )
     }
 }
+
+private data class StatCardData(
+    val value: String,
+    val label: String,
+    val showGoldStar: Boolean = false
+)
 
 @Composable
 private fun CareerStatsRow(
     stats: PersonCareerStats,
-    popularity: Double,
+    isFemale: Boolean,
+    awardsCount: Int,
     cardContainerColor: Color,
     cardBorderColor: Color,
     goldTextColor: Color,
     modifier: Modifier = Modifier
 ) {
-    val spanText = when {
-        stats.firstYear != null && stats.lastYear != null && stats.firstYear != stats.lastYear ->
-            "${stats.firstYear.toString().takeLast(2)}–${stats.lastYear.toString().takeLast(2)}"
-        stats.firstYear != null -> stats.firstYear.toString()
-        else -> "—"
+    val spanText = PersonUtils.formatCareerSpan(stats.firstYear, stats.lastYear)
+    val avgText = stats.averageRating?.let { String.format(Locale.US, "%.1f", it) } ?: "—"
+
+    val items = mutableListOf<StatCardData>()
+    if (stats.actedMoviesCount > 0) {
+        items.add(
+            StatCardData(
+                value = stats.actedMoviesCount.toString(),
+                label = stringResource(if (isFemale) R.string.actor_stat_acted_f else R.string.actor_stat_acted)
+            )
+        )
+    }
+    if (stats.directedMoviesCount > 0) {
+        items.add(
+            StatCardData(
+                value = stats.directedMoviesCount.toString(),
+                label = stringResource(R.string.actor_stat_directed)
+            )
+        )
+    } else if (stats.crewMoviesCount > 0) {
+        items.add(
+            StatCardData(
+                value = stats.crewMoviesCount.toString(),
+                label = stringResource(R.string.actor_stat_crew)
+            )
+        )
     }
 
-    val avgText = stats.averageRating?.let {
-        String.format(Locale.US, "%.1f", it)
-    } ?: "—"
+    items.add(
+        StatCardData(
+            value = avgText,
+            label = stringResource(R.string.actor_stat_avg_rating),
+            showGoldStar = stats.averageRating != null
+        )
+    )
+    items.add(
+        StatCardData(
+            value = spanText,
+            label = stringResource(R.string.actor_stat_career)
+        )
+    )
 
-    val popText = if (popularity > 0.0) {
-        String.format(Locale.US, "%.1f", popularity)
-    } else "—"
+    if (items.size < 4 && awardsCount > 0) {
+        items.add(
+            StatCardData(
+                value = awardsCount.toString(),
+                label = stringResource(R.string.actor_stat_awards),
+                showGoldStar = true
+            )
+        )
+    }
 
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier.fillMaxWidth()
     ) {
-        StatGlassCard(
-            value = stats.totalMovies.toString(),
-            label = stringResource(R.string.actor_stat_movies),
-            cardContainerColor = cardContainerColor,
-            cardBorderColor = cardBorderColor,
-            modifier = Modifier.weight(1f)
-        )
-        StatGlassCard(
-            value = avgText,
-            label = stringResource(R.string.actor_stat_avg_rating),
-            cardContainerColor = cardContainerColor,
-            cardBorderColor = cardBorderColor,
-            showGoldStar = stats.averageRating != null,
-            goldTextColor = goldTextColor,
-            modifier = Modifier.weight(1f)
-        )
-        StatGlassCard(
-            value = spanText,
-            label = stringResource(R.string.actor_stat_career),
-            cardContainerColor = cardContainerColor,
-            cardBorderColor = cardBorderColor,
-            modifier = Modifier.weight(1f)
-        )
-        StatGlassCard(
-            value = popText,
-            label = stringResource(R.string.actor_stat_popularity),
-            cardContainerColor = cardContainerColor,
-            cardBorderColor = cardBorderColor,
-            modifier = Modifier.weight(1f)
-        )
+        items.take(4).forEach { card ->
+            StatGlassCard(
+                value = card.value,
+                label = card.label,
+                cardContainerColor = cardContainerColor,
+                cardBorderColor = cardBorderColor,
+                showGoldStar = card.showGoldStar,
+                goldTextColor = goldTextColor,
+                modifier = Modifier.weight(1f)
+            )
+        }
     }
 }
 
@@ -1286,7 +1543,7 @@ private fun StatGlassCard(
                 }
                 Text(
                     text = value,
-                    fontSize = 15.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1
@@ -1302,6 +1559,243 @@ private fun StatGlassCard(
             )
         }
     }
+}
+
+@Composable
+private fun AwardsCard(
+    awards: List<PersonAward>,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    imdbUrl: String?,
+    onOpenUrl: (String) -> Unit,
+    isDark: Boolean,
+    goldTextColor: Color,
+    cardContainerColor: Color,
+    cardBorderColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val oscarsCount = remember(awards) { awards.count { it.isOscar } }
+    val displayedAwards = if (expanded) awards else awards.take(INITIAL_AWARDS_LIMIT)
+    val canExpand = awards.size > INITIAL_AWARDS_LIMIT
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = cardContainerColor),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (oscarsCount > 0) GoldAccent.copy(alpha = 0.35f) else cardBorderColor
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .animateContentSize()
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(4.dp)
+                        .height(18.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(if (oscarsCount > 0) GoldAccent else MaterialTheme.colorScheme.primary)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.actor_awards_title),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Summary Pills (Oscars count + total awards)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.horizontalScroll(rememberScrollState())
+            ) {
+                if (oscarsCount > 0) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(GoldAccent.copy(alpha = if (isDark) 0.18f else 0.22f))
+                            .border(1.dp, GoldAccent.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_star_filled),
+                            contentDescription = null,
+                            tint = goldTextColor,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (oscarsCount == 1) {
+                                stringResource(R.string.actor_awards_oscar_singular)
+                            } else {
+                                stringResource(R.string.actor_awards_oscar_plural, oscarsCount)
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = goldTextColor
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                        .border(1.dp, cardBorderColor, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = if (awards.size == 1) {
+                            stringResource(R.string.actor_awards_total_singular)
+                        } else {
+                            stringResource(R.string.actor_awards_total_plural, awards.size)
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                displayedAwards.forEach { award ->
+                    Row(
+                        verticalAlignment = Alignment.Top,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (award.isOscar) {
+                                    GoldAccent.copy(alpha = if (isDark) 0.10f else 0.14f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.35f else 0.55f)
+                                }
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = if (award.isOscar) GoldAccent.copy(alpha = 0.4f) else Color.Transparent,
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .padding(horizontal = 10.dp, vertical = 9.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_star_filled),
+                            contentDescription = null,
+                            tint = when {
+                                award.isOscar -> goldTextColor
+                                award.isMajorAward -> goldTextColor.copy(alpha = 0.75f)
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                            },
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = award.title,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontWeight = if (award.isOscar || award.isMajorAward) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 13.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (!award.workTitle.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = award.workTitle,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (award.year != null) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = award.year.toString(),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (award.isOscar) goldTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(MaterialTheme.colorScheme.background.copy(alpha = 0.5f))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (canExpand) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onToggleExpand)
+                        .padding(vertical = 4.dp, horizontal = 2.dp)
+                ) {
+                    Text(
+                        text = if (expanded) {
+                            stringResource(R.string.actor_awards_show_less)
+                        } else {
+                            stringResource(R.string.actor_awards_show_all, awards.size)
+                        },
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (oscarsCount > 0) goldTextColor else MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Icon(
+                        imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = if (oscarsCount > 0) goldTextColor else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            if (expanded && !imdbUrl.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = stringResource(R.string.actor_awards_imdb_note),
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onOpenUrl(imdbUrl) }
+                        .padding(vertical = 2.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AwardsSkeletonCard(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(110.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(ShimmerBrush())
+    )
 }
 
 @Composable
@@ -1631,19 +2125,20 @@ private fun KnownForMovieCard(
 @Composable
 private fun FilmographyControls(
     searchQuery: String,
-    selectedTab: Int,
+    selectedTab: FilmographyTab,
     castCount: Int,
+    directingCount: Int,
     crewCount: Int,
+    showDirectingTab: Boolean,
     selectedSort: FilmographySort,
     cardContainerColor: Color,
     cardBorderColor: Color,
     onSearchQueryChange: (String) -> Unit,
-    onSelectTab: (Int) -> Unit,
+    onSelectTab: (FilmographyTab) -> Unit,
     onSelectSort: (FilmographySort) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
-        // Search Bar
         OutlinedTextField(
             value = searchQuery,
             onValueChange = onSearchQueryChange,
@@ -1693,9 +2188,10 @@ private fun FilmographyControls(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Cast / Crew Segmented Toggle
+        // Cast / Directing (optional) / Crew Segmented Toggle
         Row(
             modifier = Modifier
+                .horizontalScroll(rememberScrollState())
                 .clip(RoundedCornerShape(50))
                 .background(cardContainerColor)
                 .border(1.dp, cardBorderColor, RoundedCornerShape(50))
@@ -1703,19 +2199,25 @@ private fun FilmographyControls(
         ) {
             SegmentTabButton(
                 label = stringResource(R.string.actor_tab_cast, castCount),
-                selected = selectedTab == 0,
-                onClick = { onSelectTab(0) }
+                selected = selectedTab == FilmographyTab.CAST,
+                onClick = { onSelectTab(FilmographyTab.CAST) }
             )
+            if (showDirectingTab) {
+                SegmentTabButton(
+                    label = stringResource(R.string.actor_tab_directing, directingCount),
+                    selected = selectedTab == FilmographyTab.DIRECTING,
+                    onClick = { onSelectTab(FilmographyTab.DIRECTING) }
+                )
+            }
             SegmentTabButton(
                 label = stringResource(R.string.actor_tab_crew, crewCount),
-                selected = selectedTab == 1,
-                onClick = { onSelectTab(1) }
+                selected = selectedTab == FilmographyTab.CREW,
+                onClick = { onSelectTab(FilmographyTab.CREW) }
             )
         }
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Sort Chips Row
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.horizontalScroll(rememberScrollState())
@@ -1756,7 +2258,7 @@ private fun SegmentTabButton(
             .clip(RoundedCornerShape(50))
             .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 7.dp),
+            .padding(horizontal = 14.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -2134,18 +2636,19 @@ private fun PhotoGalleryLightboxDialog(
 }
 
 @Composable
-private fun localizedDepartment(department: String?): String? {
-    val clean = department?.trim()?.takeIf(String::isNotEmpty) ?: return null
-    return when (clean.lowercase(Locale.ROOT)) {
-        "acting" -> stringResource(R.string.actor_dept_acting)
-        "directing" -> stringResource(R.string.actor_dept_directing)
-        "production" -> stringResource(R.string.actor_dept_production)
-        "writing" -> stringResource(R.string.actor_dept_writing)
-        "camera" -> stringResource(R.string.actor_dept_camera)
-        "sound" -> stringResource(R.string.actor_dept_sound)
-        "editing" -> stringResource(R.string.actor_dept_editing)
-        "art" -> stringResource(R.string.actor_dept_art)
-        "visual effects" -> stringResource(R.string.actor_dept_vfx)
-        else -> clean
+private fun localizedCareerRole(
+    role: CareerRole,
+    isFemale: Boolean,
+    rawDepartment: String?
+): String {
+    return when (role) {
+        CareerRole.ACTING -> stringResource(if (isFemale) R.string.actor_role_actress else R.string.actor_role_actor)
+        CareerRole.DIRECTING -> stringResource(if (isFemale) R.string.actor_role_director_f else R.string.actor_role_director_m)
+        CareerRole.WRITING -> stringResource(R.string.actor_role_writer)
+        CareerRole.PRODUCING -> stringResource(if (isFemale) R.string.actor_role_producer_f else R.string.actor_role_producer_m)
+        CareerRole.CINEMATOGRAPHY -> stringResource(R.string.actor_dept_camera)
+        CareerRole.COMPOSING -> stringResource(R.string.actor_dept_sound)
+        CareerRole.EDITING -> stringResource(R.string.actor_dept_editing)
+        CareerRole.OTHER -> rawDepartment?.trim()?.takeIf(String::isNotEmpty) ?: stringResource(R.string.actor_dept_acting)
     }
 }
