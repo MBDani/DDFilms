@@ -54,13 +54,12 @@ class ScreenshotsTest {
         assertTrue("Falta el argumento de instrumentación 'email'", email.isNotEmpty())
         assertTrue("Falta el argumento de instrumentación 'password'", password.isNotEmpty())
 
-        // Sesión limpia para que la primera pantalla sea el login.
-        Log.i("ScreenshotsTest", "pm clear")
-        device.executeShellCommand("pm clear $pkg")
-        // pm clear borra también getExternalFilesDir: recrear salida.
-        outDir.mkdirs()
+        // NO pm clear desde el test: mata el proceso de instrumentación.
+        // El workflow limpia datos antes de lanzar el test; si aun así hay
+        // sesión previa, se cierra desde la UI para capturar el login.
         launchApp()
         Log.i("ScreenshotsTest", "app lanzada")
+        ensureLoggedOut()
 
         // 1) Login
         val emailField = waitForRes("email_edit_text", 60_000)
@@ -143,6 +142,41 @@ class ScreenshotsTest {
         }
         context.startActivity(intent)
         device.wait(Until.hasObject(By.pkg(pkg).depth(0)), 30_000)
+    }
+
+    /** Si la app arranca ya dentro (sesión previa), cierra sesión por UI. */
+    private fun ensureLoggedOut() {
+        val deadline = System.currentTimeMillis() + 45_000
+        while (System.currentTimeMillis() < deadline) {
+            if (device.findObject(By.res(pkg, "email_edit_text")) != null) {
+                Log.i("ScreenshotsTest", "login visible, sin sesión previa")
+                return
+            }
+            if (findText("Tendencias de la Semana") != null ||
+                findText("Popular") != null
+            ) {
+                Log.i("ScreenshotsTest", "sesión previa, cerrando desde Perfil")
+                clickBottomNav(listOf("Perfil", "Profile"))
+                sleep(2_500)
+                // El botón puede quedar bajo el pliegue: scroll si hace falta.
+                if (findText("Cerrar sesión") == null &&
+                    findText("Log out") == null
+                ) {
+                    device.swipe(
+                        device.displayWidth / 2, (device.displayHeight * 0.75).toInt(),
+                        device.displayWidth / 2, (device.displayHeight * 0.35).toInt(), 25
+                    )
+                    sleep(1_500)
+                }
+                clickText(listOf("Cerrar sesión", "Log out"), 15_000)
+                sleep(1_500)
+                // Diálogo de confirmación: botón positivo.
+                clickTextIfPresent(listOf("Sí", "Yes", "Aceptar", "OK"), 5_000)
+                return
+            }
+            sleep(700)
+        }
+        Log.i("ScreenshotsTest", "ensureLoggedOut: estado no reconocido, sigo")
     }
 
     private fun screenshot(name: String) {
