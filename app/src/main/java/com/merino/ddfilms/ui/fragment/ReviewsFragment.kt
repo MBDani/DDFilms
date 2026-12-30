@@ -58,7 +58,7 @@ class ReviewsFragment : Fragment() {
         savedInstanceState: Bundle?
     ): View {
         reviewUtil = ReviewUtil(requireContext())
-        loadReviews()
+        setupReviewUtil()
 
         return ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
@@ -121,14 +121,21 @@ class ReviewsFragment : Fragment() {
         }
     }
 
-    private fun loadReviews() {
+    override fun onResume() {
+        super.onResume()
+        if (::reviewUtil.isInitialized) {
+            reviewUtil.loadAllReviews()
+        }
+    }
+
+    private fun setupReviewUtil() {
         reviewUtil.setOnReviewsLoadedListener {
             reviewsState.value = reviewUtil.reviewsList.toList()
         }
         reviewUtil.setOnReviewsUpdatedListener { updatedList ->
             reviewsState.value = updatedList
         }
-        reviewUtil.loadAllReviews()
+        applyFilter(currentFilterState.value)
 
         reviewUtil.reviewAdapter.registerAdapterDataObserver(object : androidx.recyclerview.widget.RecyclerView.AdapterDataObserver() {
             override fun onChanged() {
@@ -245,7 +252,10 @@ fun ReviewsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                itemsIndexed(reviews) { index, review ->
+                itemsIndexed(
+                    items = reviews,
+                    key = { index, review -> review.id ?: index }
+                ) { index, review ->
                     ReviewsItemCard(
                         review = review,
                         onLikeClick = onLikeClick,
