@@ -71,12 +71,27 @@ class FirebaseManager {
             .addOnFailureListener { e -> callback.onComplete(null, e) }
     }
 
+    fun getCachedTmdbApiKey(): String? {
+        return try {
+            firebaseRemoteConfig.getString("TMDB_API_KEY").takeIf { it.isNotBlank() }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     fun getTmdbApiKey(callback: TaskCompletionCallback<String>) {
         firebaseRemoteConfig.fetchAndActivate().addOnCompleteListener { task ->
-            if (task.isSuccessful) {
-                callback.onComplete(firebaseRemoteConfig.getString("TMDB_API_KEY"), null)
+            val key = try {
+                firebaseRemoteConfig.getString("TMDB_API_KEY")
+            } catch (e: Exception) {
+                ""
+            }
+            if (key.isNotBlank()) {
+                callback.onComplete(key, null)
+            } else if (task.isSuccessful) {
+                callback.onComplete(null, Exception("TMDB_API_KEY está vacía"))
             } else {
-                callback.onComplete(null, Exception("TMDB_API_KEY_KEY no encontrado"))
+                callback.onComplete(null, task.exception ?: Exception("TMDB_API_KEY no encontrado"))
             }
         }
     }
