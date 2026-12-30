@@ -244,6 +244,10 @@ class ReviewUtil(private val context: Context) :
     }
 
     fun addReviewToRecycler(review: Review) {
+        review.id?.let { newId ->
+            allReviewsList.removeIf { it.id == newId }
+            reviewsList.removeIf { it.id == newId }
+        }
         userReview?.let { ur ->
             allReviewsList.removeIf { it.id == ur.id }
             reviewsList.removeIf { it.id == ur.id }
@@ -258,9 +262,8 @@ class ReviewUtil(private val context: Context) :
         val end = Math.min(PAGE_SIZE, allReviewsList.size)
         reviewsList.addAll(allReviewsList.subList(0, end))
 
-        notifyReviewsChanged()
-
         userReview = review
+        notifyReviewsChanged()
     }
 
     override fun onReviewSubmitted(review: Review) {
@@ -293,16 +296,20 @@ class ReviewUtil(private val context: Context) :
     }
 
     private fun updateReview(review: Review) {
-        review.reviewDate = Date().toString()
-        review.likeCount = ArrayList()
-        review.dislikeCount = ArrayList()
+        val updatedReview = review.copy(
+            reviewDate = Date().toString(),
+            likeCount = ArrayList(),
+            dislikeCount = ArrayList(),
+            isLikedByCurrentUser = false,
+            isDislikedByCurrentUser = false
+        )
 
-        firebaseManager.updateReview(review) { reviewResponse, error ->
+        firebaseManager.updateReview(updatedReview) { reviewResponse, error ->
             if (error != null) {
                 showMessage(context, error.message)
             } else {
                 runOnMain {
-                    addReviewToRecycler(reviewResponse!!)
+                    addReviewToRecycler(reviewResponse!!.copy())
                     if (appBarLayout != null && nestedScrollView != null && recyclerView != null) {
                         scrollToNewReview()
                     }
