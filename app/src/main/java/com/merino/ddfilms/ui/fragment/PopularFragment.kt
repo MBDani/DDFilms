@@ -62,13 +62,9 @@ class PopularFragment : Fragment() {
     private val popularMoviesState = mutableStateOf<List<Movie>>(emptyList())
     private val isLoadingState = mutableStateOf(true)
 
-    companion object {
-        private val API_KEY = ApiKeyManager.getInstance().apiKey ?: ""
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        tmdbService = TMDBClient.getClient(API_KEY).create(TMDBService::class.java)
+        tmdbService = TMDBClient.getClient(ApiKeyManager.getInstance().apiKey ?: "").create(TMDBService::class.java)
     }
 
     override fun onCreateView(
@@ -109,21 +105,33 @@ class PopularFragment : Fragment() {
 
     private fun loadData() {
         isLoadingState.value = true
-        tmdbService.getPopularMovies(API_KEY, LanguageManager.getTmdbLanguage(requireContext())).enqueue(object : Callback<SearchResponse> {
-            override fun onResponse(call: Call<SearchResponse>, response: Response<SearchResponse>) {
+        ApiKeyManager.getInstance().fetchApiKey { apiKey, error ->
+            if (!isAdded) return@fetchApiKey
+            if (error != null || apiKey.isNullOrBlank()) {
                 isLoadingState.value = false
-                if (response.isSuccessful && response.body() != null) {
-                    popularMoviesState.value = response.body()!!.results ?: emptyList()
-                } else {
-                    showMessage(context, getString(R.string.error_loading_popular))
+                showMessage(context, getString(R.string.error_getting_api_key, error?.message ?: ""))
+                return@fetchApiKey
+            }
+            val service = TMDBClient.getClient(apiKey).create(TMDBService::class.java)
+            tmdbService = service
+            service.getPopularMovies(apiKey, LanguageManager.getTmdbLanguage(requireContext())).enqueue(object : Callback<SearchResponse> {
+                override fun onResponse(call: Call<SearchResponse>, response: Response<SearchResponse>) {
+                    if (!isAdded) return
+                    isLoadingState.value = false
+                    if (response.isSuccessful && response.body() != null) {
+                        popularMoviesState.value = response.body()!!.results ?: emptyList()
+                    } else {
+                        showMessage(context, getString(R.string.error_loading_popular))
+                    }
                 }
-            }
 
-            override fun onFailure(call: Call<SearchResponse>, t: Throwable) {
-                isLoadingState.value = false
-                showMessage(context, getString(R.string.error_connection, t.message))
-            }
-        })
+                override fun onFailure(call: Call<SearchResponse>, t: Throwable) {
+                    if (!isAdded) return
+                    isLoadingState.value = false
+                    showMessage(context, getString(R.string.error_connection, t.message))
+                }
+            })
+        }
     }
 }
 

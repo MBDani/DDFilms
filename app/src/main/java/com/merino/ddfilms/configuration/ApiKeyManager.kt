@@ -5,30 +5,74 @@ import com.merino.ddfilms.utils.TaskCompletionCallback
 
 class ApiKeyManager private constructor() {
 
-    var apiKey: String? = null
-        private set
+    @Volatile
+    private var _apiKey: String? = null
 
+    val apiKey: String?
+        get() {
+            val current = _apiKey
+            if (!current.isNullOrBlank()) {
+                return current
+            }
+            val cached = firebaseManager.getCachedTmdbApiKey()
+            if (!cached.isNullOrBlank()) {
+                _apiKey = cached
+                isApiKeyFetched = true
+                return cached
+            }
+            return null
+        }
+
+    @Volatile
     private var isApiKeyFetched = false
+    private var isFetching = false
+    private val pendingCallbacks = mutableListOf<TaskCompletionCallback<String>>()
     private val firebaseManager = FirebaseManager()
 
     fun fetchApiKey(callback: TaskCompletionCallback<String>) {
-        if (isApiKeyFetched && apiKey != null) {
-            callback.onComplete(apiKey, null)
+        val currentKey = apiKey
+        if (!currentKey.isNullOrBlank()) {
+            callback.onComplete(currentKey, null)
             return
         }
 
-        firebaseManager.getTmdbApiKey { result, error ->
-            if (error != null) {
-                callback.onComplete(null, error)
+        val shouldStartFetch = synchronized(this) {
+            pendingCallbacks.add(callback)
+            if (isFetching) {
+                false
             } else {
-                apiKey = result
-                isApiKeyFetched = true
-                callback.onComplete(apiKey, null)
+                isFetching = true
+                true
+            }
+        }
+
+        if (!shouldStartFetch) return
+
+        firebaseManager.getTmdbApiKey { result, error ->
+            val callbacksToNotify: List<TaskCompletionCallback<String>>
+            val validKey = result?.takeIf { it.isNotBlank() }
+
+            synchronized(this) {
+                if (error == null && validKey != null) {
+                    _apiKey = validKey
+                    isApiKeyFetched = true
+                }
+                isFetching = false
+                callbacksToNotify = pendingCallbacks.toList()
+                pendingCallbacks.clear()
+            }
+
+            if (error == null && validKey != null) {
+                callbacksToNotify.forEach { it.onComplete(validKey, null) }
+            } else {
+                val finalError = error ?: Exception("TMDB_API_KEY está vacía")
+                callbacksToNotify.forEach { it.onComplete(null, finalError) }
             }
         }
     }
 
     companion object {
+        @Volatile
         private var instance: ApiKeyManager? = null
 
         @JvmStatic
