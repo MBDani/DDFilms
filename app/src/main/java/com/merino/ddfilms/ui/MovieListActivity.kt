@@ -184,81 +184,84 @@ class MovieListActivity : AppCompatActivity() {
     }
 
     private fun fetchMissingTranslations(movies: List<Movie>, listID: String) {
-        val lang = LanguageManager.getTmdbLanguage(this)
-        val isEs = lang.startsWith("es", ignoreCase = true)
-        val apiKey = ApiKeyManager.getInstance().apiKey ?: ""
-        if (apiKey.isEmpty()) return
+        ApiKeyManager.getInstance().fetchApiKey { apiKey, error ->
+            if (error != null || apiKey.isNullOrBlank() || isDestroyed || isFinishing) return@fetchApiKey
+            tmdbService = TMDBClient.getClient(apiKey).create(TMDBService::class.java)
 
-        var anyUpdated = false
-        var remainingCalls = 0
+            val lang = LanguageManager.getTmdbLanguage(this)
+            val isEs = lang.startsWith("es", ignoreCase = true)
 
-        for (movie in movies) {
-            val needsFetch = if (isEs) {
-                movie.titleEs.isNullOrBlank() || movie.overviewEs.isNullOrBlank()
-            } else {
-                movie.titleEn.isNullOrBlank() || movie.overviewEn.isNullOrBlank() ||
-                        (!movie.overviewEn.isNullOrBlank() && movie.overviewEn == movie.overviewEs)
-            }
+            var anyUpdated = false
+            var remainingCalls = 0
 
-            if (needsFetch && movie.id != 0) {
-                remainingCalls++
-                tmdbService.getMovieDetails(movie.id, apiKey, lang).enqueue(object : Callback<MovieDetails> {
-                    override fun onResponse(call: Call<MovieDetails>, response: Response<MovieDetails>) {
-                        if (response.isSuccessful && response.body() != null) {
-                            val details = response.body()!!
-                            val fetchedTitle = details.title?.takeIf { it.isNotBlank() }
-                            val fetchedOverview = details.overview?.takeIf { it.isNotBlank() }
+            for (movie in movies) {
+                val needsFetch = if (isEs) {
+                    movie.titleEs.isNullOrBlank() || movie.overviewEs.isNullOrBlank()
+                } else {
+                    movie.titleEn.isNullOrBlank() || movie.overviewEn.isNullOrBlank() ||
+                            (!movie.overviewEn.isNullOrBlank() && movie.overviewEn == movie.overviewEs)
+                }
 
-                            if (isEs) {
-                                if (fetchedTitle != null) movie.titleEs = fetchedTitle
-                                if (fetchedOverview != null) movie.overviewEs = fetchedOverview
-                            } else {
-                                if (fetchedTitle != null) movie.titleEn = fetchedTitle
-                                if (fetchedOverview != null) movie.overviewEn = fetchedOverview
-                            }
+                if (needsFetch && movie.id != 0) {
+                    remainingCalls++
+                    tmdbService.getMovieDetails(movie.id, apiKey, lang).enqueue(object : Callback<MovieDetails> {
+                        override fun onResponse(call: Call<MovieDetails>, response: Response<MovieDetails>) {
+                            if (response.isSuccessful && response.body() != null) {
+                                val details = response.body()!!
+                                val fetchedTitle = details.title?.takeIf { it.isNotBlank() }
+                                val fetchedOverview = details.overview?.takeIf { it.isNotBlank() }
 
-                            if (movie.overview.isNullOrBlank()) {
-                                movie.overview = fetchedOverview ?: movie.overviewEs ?: movie.overviewEn
-                            }
-                            if (movie.title.isNullOrBlank()) {
-                                movie.title = fetchedTitle ?: movie.titleEs ?: movie.titleEn ?: movie.originalTitle
-                            }
+                                if (isEs) {
+                                    if (fetchedTitle != null) movie.titleEs = fetchedTitle
+                                    if (fetchedOverview != null) movie.overviewEs = fetchedOverview
+                                } else {
+                                    if (fetchedTitle != null) movie.titleEn = fetchedTitle
+                                    if (fetchedOverview != null) movie.overviewEn = fetchedOverview
+                                }
 
-                            anyUpdated = true
-                            movieListState.value = movieListState.value.toList()
+                                if (movie.overview.isNullOrBlank()) {
+                                    movie.overview = fetchedOverview ?: movie.overviewEs ?: movie.overviewEn
+                                }
+                                if (movie.title.isNullOrBlank()) {
+                                    movie.title = fetchedTitle ?: movie.titleEs ?: movie.titleEn ?: movie.originalTitle
+                                }
 
-                            // If this language has no overview on TMDB, try alternate language as fallback so description is never empty
-                            if (fetchedOverview == null && movie.overview.isNullOrBlank()) {
-                                val altLang = if (isEs) "en-US" else "es-ES"
-                                tmdbService.getMovieDetails(movie.id, apiKey, altLang).enqueue(object : Callback<MovieDetails> {
-                                    override fun onResponse(c: Call<MovieDetails>, r: Response<MovieDetails>) {
-                                        if (r.isSuccessful && r.body() != null) {
-                                            val altOverview = r.body()!!.overview?.takeIf { it.isNotBlank() }
-                                            if (altOverview != null) {
-                                                if (isEs) movie.overviewEn = altOverview else movie.overviewEs = altOverview
-                                                if (movie.overview.isNullOrBlank()) movie.overview = altOverview
-                                                movieListState.value = movieListState.value.toList()
-                                                firebaseManager.updateMovieListMovies(listID, MOVIE_LIST, movieListState.value.reversed())
+                                anyUpdated = true
+                                movieListState.value = movieListState.value.toList()
+
+                                // If this language has no overview on TMDB, try alternate language as fallback so description is never empty
+                                if (fetchedOverview == null && movie.overview.isNullOrBlank()) {
+                                    val altLang = if (isEs) "en-US" else "es-ES"
+                                    tmdbService.getMovieDetails(movie.id, apiKey, altLang).enqueue(object : Callback<MovieDetails> {
+                                        override fun onResponse(c: Call<MovieDetails>, r: Response<MovieDetails>) {
+                                            if (r.isSuccessful && r.body() != null) {
+                                                val altOverview = r.body()!!.overview?.takeIf { it.isNotBlank() }
+                                                if (altOverview != null) {
+                                                    if (isEs) movie.overviewEn = altOverview else movie.overviewEs = altOverview
+                                                    if (movie.overview.isNullOrBlank()) movie.overview = altOverview
+                                                    movieListState.value = movieListState.value.toList()
+                                                    firebaseManager.updateMovieListMovies(listID, MOVIE_LIST, movieListState.value.reversed())
+                                                }
                                             }
                                         }
-                                    }
-                                    override fun onFailure(c: Call<MovieDetails>, t: Throwable) {}
-                                })
+                                        override fun onFailure(c: Call<MovieDetails>, t: Throwable) {}
+                                    })
+                                }
+                            }
+                            remainingCalls--
+                            if (remainingCalls <= 0 && anyUpdated) {
+                                firebaseManager.updateMovieListMovies(listID, MOVIE_LIST, movieListState.value.reversed())
                             }
                         }
-                        remainingCalls--
-                        if (remainingCalls <= 0 && anyUpdated) {
-                            firebaseManager.updateMovieListMovies(listID, MOVIE_LIST, movieListState.value.reversed())
-                        }
-                    }
 
-                    override fun onFailure(call: Call<MovieDetails>, t: Throwable) {
-                        remainingCalls--
-                        if (remainingCalls <= 0 && anyUpdated) {
-                            firebaseManager.updateMovieListMovies(listID, MOVIE_LIST, movieListState.value.reversed())
+                        override fun onFailure(call: Call<MovieDetails>, t: Throwable) {
+                            remainingCalls--
+                            if (remainingCalls <= 0 && anyUpdated) {
+                                firebaseManager.updateMovieListMovies(listID, MOVIE_LIST, movieListState.value.reversed())
+                            }
                         }
-                    }
-                })
+                    })
+                }
             }
         }
     }
