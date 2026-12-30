@@ -1227,14 +1227,16 @@ fun MovieDetailBody(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 reviews.forEach { review ->
-                    ReviewItemCard(
-                        review = review,
-                        currentUserId = currentUserId,
-                        onLikeClick = onLikeClick,
-                        onDislikeClick = onDislikeClick,
-                        onDeleteClick = onDeleteClick,
-                        onReviewClick = onReviewClick
-                    )
+                    key(review.id ?: review.hashCode()) {
+                        ReviewItemCard(
+                            review = review,
+                            currentUserId = currentUserId,
+                            onLikeClick = onLikeClick,
+                            onDislikeClick = onDislikeClick,
+                            onDeleteClick = onDeleteClick,
+                            onReviewClick = onReviewClick
+                        )
+                    }
                 }
             }
         }
