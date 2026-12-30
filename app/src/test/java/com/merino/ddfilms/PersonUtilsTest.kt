@@ -156,12 +156,14 @@ class PersonUtilsTest {
                   {
                     "awardLabel": {"value": "Óscar al mejor director"},
                     "year": {"value": "2005"},
-                    "workLabel": {"value": "Million Dollar Baby"}
+                    "workLabel": {"value": "Million Dollar Baby"},
+                    "tmdbMovieId": {"value": "70"}
                   },
                   {
                     "awardLabel": {"value": "Óscar al mejor director"},
                     "year": {"value": "2005"},
-                    "workLabel": {"value": "Million Dollar Baby"}
+                    "workLabel": {"value": "Million Dollar Baby"},
+                    "tmdbMovieId": {"value": "70"}
                   },
                   {
                     "awardLabel": {"value": "Óscar a la mejor película"},
@@ -179,6 +181,7 @@ class PersonUtilsTest {
         assertTrue(awards[0].isOscar)
         assertEquals(2005, awards[0].year)
         assertEquals("Million Dollar Baby", awards[0].workTitle)
+        assertEquals(70, awards[0].workTmdbId)
         assertTrue(awards[1].isOscar)
         assertEquals(1993, awards[1].year)
         assertNull(awards[1].workTitle) // raw QID stripped
@@ -187,6 +190,32 @@ class PersonUtilsTest {
         assertEquals("Globo de Oro al mejor director", awards[2].title)
         // Other award last
         assertEquals("Medalla Nacional de las Artes", awards[3].title)
+    }
+
+    @Test
+    fun localizeAwardWorkTitles_usesTmdbIdAndOriginalTitleFallback() {
+        val awards = listOf(
+            PersonUtils.parseAndRankAwards(
+                """{"results":{"bindings":[{"awardLabel":{"value":"Óscar al mejor actor"},"year":{"value":"2016"},"workLabel":{"value":"The Revenant"},"tmdbMovieId":{"value":"281957"}}]}}"""
+            ).first(),
+            PersonUtils.parseAndRankAwards(
+                """{"results":{"bindings":[{"awardLabel":{"value":"Óscar al mejor director"},"year":{"value":"1993"},"workLabel":{"value":"Unforgiven"}}]}}"""
+            ).first(),
+            PersonUtils.parseAndRankAwards(
+                """{"results":{"bindings":[{"awardLabel":{"value":"Premio Honorífico"},"year":{"value":"2000"}}]}}"""
+            ).first()
+        )
+        val cast = listOf(
+            PersonCastCredit(id = 281957, title = "El renacido", originalTitle = "The Revenant")
+        )
+        val crew = listOf(
+            PersonCrewCredit(id = 33, title = "Sin perdón", originalTitle = "Unforgiven", job = "Director")
+        )
+
+        val localized = PersonUtils.localizeAwardWorkTitles(awards, cast, crew)
+        assertEquals("El renacido", localized[0].workTitle)
+        assertEquals("Sin perdón", localized[1].workTitle)
+        assertNull(localized[2].workTitle)
     }
 
     @Test

@@ -304,6 +304,7 @@
     <string name="actor_sort_rating">Top Rated</string>
     <string name="actor_sort_popular">Popular</string>
     <string name="actor_show_all">Show all (%d)</string>
+    <string name="actor_show_more">Show more (%1$d of %2$d)</string>
     <string name="actor_show_less">Show less</string>
     <string name="actor_no_filmography">No filmography available.</string>
     <string name="actor_filmography_search_hint">Search movie or role…</string>

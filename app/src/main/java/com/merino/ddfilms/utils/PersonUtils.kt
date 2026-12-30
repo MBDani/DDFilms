@@ -368,6 +368,7 @@ object PersonUtils {
             val year = obj.getAsJsonObject("year")?.get("value")?.asString?.toIntOrNull()
             val rawWork = obj.getAsJsonObject("workLabel")?.get("value")?.asString?.trim()
             val workTitle = rawWork?.takeIf { it.isNotEmpty() && !rawQidRegex.matches(it) }
+            val workTmdbId = obj.getAsJsonObject("tmdbMovieId")?.get("value")?.asString?.toIntOrNull()
 
             val normalizedTitle = normalizeForSearch(cleanedTitle)
             val normalizedWork = workTitle?.let { normalizeForSearch(it) }.orEmpty()
@@ -382,6 +383,7 @@ object PersonUtils {
                     title = cleanedTitle,
                     year = year,
                     workTitle = workTitle,
+                    workTmdbId = workTmdbId,
                     isOscar = isOscar,
                     isMajorAward = isMajor
                 )
@@ -394,6 +396,41 @@ object PersonUtils {
                 .thenByDescending { it.year ?: Int.MIN_VALUE }
                 .thenBy { normalizeForSearch(it.title) }
         )
+    }
+
+    fun localizeAwardWorkTitles(
+        awards: List<PersonAward>,
+        cast: List<PersonCastCredit>?,
+        crew: List<PersonCrewCredit>?
+    ): List<PersonAward> {
+        if (awards.isEmpty()) return awards
+        val titleByTmdbId = HashMap<Int, String>()
+        val titleByNormalizedOriginal = HashMap<String, String>()
+
+        cast.orEmpty().forEach { credit ->
+            val localizedTitle = credit.title?.trim()?.takeIf(String::isNotEmpty) ?: return@forEach
+            if (credit.id > 0) titleByTmdbId.putIfAbsent(credit.id, localizedTitle)
+            credit.originalTitle?.trim()?.takeIf(String::isNotEmpty)?.let { orig ->
+                titleByNormalizedOriginal.putIfAbsent(normalizeForSearch(orig), localizedTitle)
+            }
+        }
+        crew.orEmpty().forEach { credit ->
+            val localizedTitle = credit.title?.trim()?.takeIf(String::isNotEmpty) ?: return@forEach
+            if (credit.id > 0) titleByTmdbId.putIfAbsent(credit.id, localizedTitle)
+            credit.originalTitle?.trim()?.takeIf(String::isNotEmpty)?.let { orig ->
+                titleByNormalizedOriginal.putIfAbsent(normalizeForSearch(orig), localizedTitle)
+            }
+        }
+
+        return awards.map { award ->
+            val resolved = award.workTmdbId?.let { titleByTmdbId[it] }
+                ?: award.workTitle?.let { titleByNormalizedOriginal[normalizeForSearch(it)] }
+            if (!resolved.isNullOrBlank() && resolved != award.workTitle) {
+                award.copy(workTitle = resolved)
+            } else {
+                award
+            }
+        }
     }
 
     fun buildExternalLinks(

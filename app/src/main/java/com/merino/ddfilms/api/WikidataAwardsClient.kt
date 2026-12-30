@@ -55,11 +55,15 @@ object WikidataAwardsClient {
         }
 
         val query = """
-            SELECT ?awardLabel ?year ?workLabel WHERE {
+            SELECT ?awardLabel ?year ?workLabel ?tmdbMovieId WHERE {
               $subjectPattern
+              FILTER NOT EXISTS { ?stmt wikibase:rank wikibase:DeprecatedRank }
               ?stmt ps:P166 ?award .
               OPTIONAL { ?stmt pq:P585 ?date . BIND(YEAR(?date) AS ?year) }
-              OPTIONAL { ?stmt pq:P1686 ?work . }
+              OPTIONAL {
+                ?stmt pq:P1686 ?work .
+                OPTIONAL { ?work wdt:P4947 ?tmdbMovieId . }
+              }
               SERVICE wikibase:label { bd:serviceParam wikibase:language "$languages" . }
             }
             ORDER BY DESC(?year)
