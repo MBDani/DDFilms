@@ -114,13 +114,9 @@ class SearchFragment : Fragment() {
 
     private lateinit var voiceSearchLauncher: ActivityResultLauncher<Intent>
 
-    companion object {
-        private val API_KEY = ApiKeyManager.getInstance().apiKey ?: ""
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        tmdbService = TMDBClient.getClient(API_KEY).create(TMDBService::class.java)
+        tmdbService = TMDBClient.getClient(ApiKeyManager.getInstance().apiKey ?: "").create(TMDBService::class.java)
 
         voiceSearchLauncher = registerForActivityResult(
             ActivityResultContracts.StartActivityForResult()
@@ -263,56 +259,71 @@ class SearchFragment : Fragment() {
 
         isLoadingState.value = true
 
-        val tmdbLang = LanguageManager.getTmdbLanguage(requireContext())
-        if (query.isNotEmpty()) {
-            tmdbService.searchMovies(
-                query = query,
-                includeAdult = false,
-                language = tmdbLang,
-                page = 1
-            ).enqueue(object : Callback<SearchResponse> {
-                override fun onResponse(call: Call<SearchResponse>, response: Response<SearchResponse>) {
-                    isLoadingState.value = false
-                    if (response.isSuccessful && response.body() != null) {
-                        var results = response.body()!!.results ?: emptyList()
-                        if (rating != null) {
-                            results = results.filter { it.voteAverage >= rating }
+        ApiKeyManager.getInstance().fetchApiKey { apiKey, error ->
+            if (!isAdded) return@fetchApiKey
+            if (error != null || apiKey.isNullOrBlank()) {
+                isLoadingState.value = false
+                showMessage(context, getString(R.string.error_getting_api_key, error?.message ?: ""))
+                return@fetchApiKey
+            }
+
+            val service = TMDBClient.getClient(apiKey).create(TMDBService::class.java)
+            tmdbService = service
+            val tmdbLang = LanguageManager.getTmdbLanguage(requireContext())
+            if (query.isNotEmpty()) {
+                service.searchMovies(
+                    query = query,
+                    includeAdult = false,
+                    language = tmdbLang,
+                    page = 1
+                ).enqueue(object : Callback<SearchResponse> {
+                    override fun onResponse(call: Call<SearchResponse>, response: Response<SearchResponse>) {
+                        if (!isAdded) return
+                        isLoadingState.value = false
+                        if (response.isSuccessful && response.body() != null) {
+                            var results = response.body()!!.results ?: emptyList()
+                            if (rating != null) {
+                                results = results.filter { it.voteAverage >= rating }
+                            }
+                            moviesListState.value = results
+                        } else {
+                            showMessage(context, getString(R.string.error_searching))
                         }
-                        moviesListState.value = results
-                    } else {
-                        showMessage(context, getString(R.string.error_searching))
                     }
-                }
 
-                override fun onFailure(call: Call<SearchResponse>, t: Throwable) {
-                    isLoadingState.value = false
-                    showMessage(context, getString(R.string.error_connection, t.message))
-                }
-            })
-        } else {
-            tmdbService.discoverMovies(
-                apiKey = API_KEY,
-                language = tmdbLang,
-                sortBy = sortBy,
-                withGenres = genreId?.toString(),
-                primaryReleaseYear = year,
-                voteAverageGte = rating,
-                page = 1
-            ).enqueue(object : Callback<SearchResponse> {
-                override fun onResponse(call: Call<SearchResponse>, response: Response<SearchResponse>) {
-                    isLoadingState.value = false
-                    if (response.isSuccessful && response.body() != null) {
-                        moviesListState.value = response.body()!!.results ?: emptyList()
-                    } else {
-                        showMessage(context, getString(R.string.error_searching))
+                    override fun onFailure(call: Call<SearchResponse>, t: Throwable) {
+                        if (!isAdded) return
+                        isLoadingState.value = false
+                        showMessage(context, getString(R.string.error_connection, t.message))
                     }
-                }
+                })
+            } else {
+                service.discoverMovies(
+                    apiKey = apiKey,
+                    language = tmdbLang,
+                    sortBy = sortBy,
+                    withGenres = genreId?.toString(),
+                    primaryReleaseYear = year,
+                    voteAverageGte = rating,
+                    page = 1
+                ).enqueue(object : Callback<SearchResponse> {
+                    override fun onResponse(call: Call<SearchResponse>, response: Response<SearchResponse>) {
+                        if (!isAdded) return
+                        isLoadingState.value = false
+                        if (response.isSuccessful && response.body() != null) {
+                            moviesListState.value = response.body()!!.results ?: emptyList()
+                        } else {
+                            showMessage(context, getString(R.string.error_searching))
+                        }
+                    }
 
-                override fun onFailure(call: Call<SearchResponse>, t: Throwable) {
-                    isLoadingState.value = false
-                    showMessage(context, getString(R.string.error_connection, t.message))
-                }
-            })
+                    override fun onFailure(call: Call<SearchResponse>, t: Throwable) {
+                        if (!isAdded) return
+                        isLoadingState.value = false
+                        showMessage(context, getString(R.string.error_connection, t.message))
+                    }
+                })
+            }
         }
     }
 
@@ -334,30 +345,41 @@ class SearchFragment : Fragment() {
         val needsAlt = if (lang.startsWith("es")) movie.titleEn.isNullOrBlank() else movie.titleEs.isNullOrBlank()
 
         if (movie.id != 0 && needsAlt) {
-            tmdbService.getMovieDetails(movie.id, API_KEY, altLang).enqueue(object : Callback<MovieDetails> {
-                override fun onResponse(call: Call<MovieDetails>, response: Response<MovieDetails>) {
-                    if (response.isSuccessful && response.body() != null) {
-                        val body = response.body()!!
-                        val altTitle = body.title?.takeIf { it.isNotBlank() }
-                        val altOverview = body.overview?.takeIf { it.isNotBlank() }
-                        if (altLang.startsWith("es")) {
-                            if (altTitle != null) movie.titleEs = altTitle
-                            if (altOverview != null) movie.overviewEs = altOverview
-                        } else {
-                            if (altTitle != null) movie.titleEn = altTitle
-                            if (altOverview != null) movie.overviewEn = altOverview
+            ApiKeyManager.getInstance().fetchApiKey { apiKey, _ ->
+                if (!isAdded) return@fetchApiKey
+                if (apiKey.isNullOrBlank()) {
+                    saveMovieToList(col, doc, movie, name)
+                    return@fetchApiKey
+                }
+                val service = TMDBClient.getClient(apiKey).create(TMDBService::class.java)
+                tmdbService = service
+                service.getMovieDetails(movie.id, apiKey, altLang).enqueue(object : Callback<MovieDetails> {
+                    override fun onResponse(call: Call<MovieDetails>, response: Response<MovieDetails>) {
+                        if (!isAdded) return
+                        if (response.isSuccessful && response.body() != null) {
+                            val body = response.body()!!
+                            val altTitle = body.title?.takeIf { it.isNotBlank() }
+                            val altOverview = body.overview?.takeIf { it.isNotBlank() }
+                            if (altLang.startsWith("es")) {
+                                if (altTitle != null) movie.titleEs = altTitle
+                                if (altOverview != null) movie.overviewEs = altOverview
+                            } else {
+                                if (altTitle != null) movie.titleEn = altTitle
+                                if (altOverview != null) movie.overviewEn = altOverview
+                            }
+                            if (movie.overview.isNullOrBlank()) {
+                                movie.overview = movie.overviewEs ?: movie.overviewEn
+                            }
                         }
-                        if (movie.overview.isNullOrBlank()) {
-                            movie.overview = movie.overviewEs ?: movie.overviewEn
-                        }
+                        saveMovieToList(col, doc, movie, name)
                     }
-                    saveMovieToList(col, doc, movie, name)
-                }
 
-                override fun onFailure(call: Call<MovieDetails>, t: Throwable) {
-                    saveMovieToList(col, doc, movie, name)
-                }
-            })
+                    override fun onFailure(call: Call<MovieDetails>, t: Throwable) {
+                        if (!isAdded) return
+                        saveMovieToList(col, doc, movie, name)
+                    }
+                })
+            }
         } else {
             saveMovieToList(col, doc, movie, name)
         }
