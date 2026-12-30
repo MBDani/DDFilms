@@ -55,7 +55,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Compilar app y test
-        run: ./gradlew assembleDebug assembleDebugAndroidTest --stacktrace
+        run: chmod +x ./gradlew && ./gradlew assembleDebug assembleDebugAndroidTest --stacktrace
       - name: Ejecutar capturas en emulador
         uses: reactivecircus/android-emulator-runner@v2
         with:
