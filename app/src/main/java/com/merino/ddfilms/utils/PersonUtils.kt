@@ -3,6 +3,7 @@ package com.merino.ddfilms.utils
 import com.merino.ddfilms.model.PersonCastCredit
 import com.merino.ddfilms.model.PersonCrewCredit
 import com.merino.ddfilms.model.PersonExternalIds
+import java.text.Normalizer
 import java.time.LocalDate
 import java.time.Period
 import java.time.format.DateTimeFormatter
@@ -304,6 +305,48 @@ object PersonUtils {
         }
 
         return links
+    }
+
+    fun filterCastCredits(
+        cast: List<PersonCastCredit>,
+        query: String
+    ): List<PersonCastCredit> {
+        val normalizedQuery = normalizeForSearch(query)
+        if (normalizedQuery.isEmpty()) return cast
+        return cast.filter { credit ->
+            val fields = listOfNotNull(
+                credit.title,
+                credit.originalTitle,
+                credit.character,
+                extractReleaseYear(credit.releaseDate)?.toString()
+            )
+            fields.any { normalizeForSearch(it).contains(normalizedQuery) }
+        }
+    }
+
+    fun filterCrewCredits(
+        crew: List<PersonCrewCredit>,
+        query: String
+    ): List<PersonCrewCredit> {
+        val normalizedQuery = normalizeForSearch(query)
+        if (normalizedQuery.isEmpty()) return crew
+        return crew.filter { credit ->
+            val fields = listOfNotNull(
+                credit.title,
+                credit.originalTitle,
+                credit.job,
+                credit.department,
+                extractReleaseYear(credit.releaseDate)?.toString()
+            )
+            fields.any { normalizeForSearch(it).contains(normalizedQuery) }
+        }
+    }
+
+    private fun normalizeForSearch(text: String): String {
+        val normalized = Normalizer.normalize(text.trim(), Normalizer.Form.NFD)
+        return normalized
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .lowercase(Locale.ROOT)
     }
 
     private fun parseIsoDate(dateStr: String?): LocalDate? {

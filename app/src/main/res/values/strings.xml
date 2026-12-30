@@ -306,6 +306,9 @@
     <string name="actor_show_all">Show all (%d)</string>
     <string name="actor_show_less">Show less</string>
     <string name="actor_no_filmography">No filmography available.</string>
+    <string name="actor_filmography_search_hint">Search movie or role…</string>
+    <string name="actor_filmography_search_empty">No movies matching \"%s\" found in their filmography.</string>
+    <string name="actor_filmography_clear_search">Clear search</string>
     <string name="actor_role_unknown">Role not specified</string>
     <string name="actor_error_loading">Could not load actor details.</string>
     <string name="actor_retry">Retry</string>

@@ -147,4 +147,35 @@ class PersonUtilsTest {
         )
         assertTrue(invalidHomepageLinks.isEmpty())
     }
+
+    @Test
+    fun filterCastCredits_matchesTitleOriginalTitleCharacterAndYearAccentInsensitive() {
+        val cast = listOf(
+            PersonCastCredit(id = 1, title = "El Padrino", originalTitle = "The Godfather", character = "Michael Corleone", releaseDate = "1972-03-24"),
+            PersonCastCredit(id = 2, title = "El Último Samurái", originalTitle = "The Last Samurai", character = "Nathan Algren", releaseDate = "2003-12-05"),
+            PersonCastCredit(id = 3, title = "Origen", originalTitle = "Inception", character = "Dom Cobb", releaseDate = "2010-07-16")
+        )
+
+        assertEquals(3, PersonUtils.filterCastCredits(cast, "   ").size)
+        assertEquals(listOf(1), PersonUtils.filterCastCredits(cast, "godfather").map { it.id })
+        assertEquals(listOf(1), PersonUtils.filterCastCredits(cast, "CORLEONE").map { it.id })
+        assertEquals(listOf(2), PersonUtils.filterCastCredits(cast, "ultimo samurai").map { it.id })
+        assertEquals(listOf(3), PersonUtils.filterCastCredits(cast, "2010").map { it.id })
+        assertTrue(PersonUtils.filterCastCredits(cast, "Matrix").isEmpty())
+    }
+
+    @Test
+    fun filterCrewCredits_matchesTitleOriginalTitleJobDepartmentAndYear() {
+        val crew = listOf(
+            PersonCrewCredit(id = 10, title = "Dune: Parte Dos", originalTitle = "Dune: Part Two", job = "Guión", department = "Writing", releaseDate = "2024-03-01"),
+            PersonCrewCredit(id = 20, title = "Interstellar", originalTitle = "Interstellar", job = "Director", department = "Directing", releaseDate = "2014-11-07")
+        )
+
+        assertEquals(2, PersonUtils.filterCrewCredits(crew, "").size)
+        assertEquals(listOf(10), PersonUtils.filterCrewCredits(crew, "guion").map { it.id })
+        assertEquals(listOf(10), PersonUtils.filterCrewCredits(crew, "part two").map { it.id })
+        assertEquals(listOf(20), PersonUtils.filterCrewCredits(crew, "directing").map { it.id })
+        assertEquals(listOf(20), PersonUtils.filterCrewCredits(crew, "2014").map { it.id })
+        assertTrue(PersonUtils.filterCrewCredits(crew, "Avatar").isEmpty())
+    }
 }
