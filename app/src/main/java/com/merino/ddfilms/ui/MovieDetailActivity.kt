@@ -1,5 +1,6 @@
 package com.merino.ddfilms.ui
 
+import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -483,6 +484,19 @@ class MovieDetailActivity : AppCompatActivity() {
                         },
                         onReviewClick = { review ->
                             reviewUtil.onReviewClicked(review, window.decorView)
+                        },
+                        onActorClick = { actor ->
+                            if (actor.id > 0) {
+                                startActivity(
+                                    ActorDetailActivity.createIntent(
+                                        context = this@MovieDetailActivity,
+                                        personId = actor.id,
+                                        name = actor.name,
+                                        profilePath = actor.profilePath,
+                                        character = actor.character
+                                    )
+                                )
+                            }
                         }
                     )
                 }
@@ -880,7 +894,8 @@ fun MovieDetailBody(
     onLikeClick: (Review) -> Unit,
     onDislikeClick: (Review) -> Unit,
     onDeleteClick: (Review) -> Unit,
-    onReviewClick: (Review) -> Unit
+    onReviewClick: (Review) -> Unit,
+    onActorClick: (Credits.Cast) -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -1120,7 +1135,11 @@ fun MovieDetailBody(
                 items(castList.take(12)) { actor ->
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.width(84.dp)
+                        modifier = Modifier
+                            .width(84.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onActorClick(actor) }
+                            .padding(vertical = 4.dp, horizontal = 2.dp)
                     ) {
                         val profileUrl = if (!actor.profilePath.isNullOrEmpty()) {
                             "https://image.tmdb.org/t/p/w185${actor.profilePath}"
