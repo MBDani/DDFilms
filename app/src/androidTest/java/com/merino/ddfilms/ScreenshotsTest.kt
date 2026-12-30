@@ -68,9 +68,10 @@ class ScreenshotsTest {
 
         emailField.text = email
         waitForRes("password_edit_text", 10_000).text = password
-        device.pressBack() // cerrar teclado
+        // Sin pressBack: el texto se pone por código, el teclado no está
+        // abierto y Back saldría de la pantalla de login.
         sleep(800)
-        waitForRes("button_login", 10_000).click()
+        clickLoginButton()
 
         // Diálogo de notificaciones de la primera entrada, si aparece.
         clickTextIfPresent(listOf("Ahora no", "Not Now"), 20_000)
@@ -177,6 +178,35 @@ class ScreenshotsTest {
             sleep(700)
         }
         Log.i("ScreenshotsTest", "ensureLoggedOut: estado no reconocido, sigo")
+    }
+
+    private fun clickLoginButton() {
+        val deadline = System.currentTimeMillis() + 20_000
+        while (System.currentTimeMillis() < deadline) {
+            device.findObject(By.res(pkg, "button_login"))?.let {
+                Log.i("ScreenshotsTest", "pulsando button_login ${it.visibleBounds}")
+                it.click(); return
+            }
+            for (t in listOf("Iniciar sesión", "Log in", "Sign in")) {
+                findText(t)?.let { Log.i("ScreenshotsTest", "pulsando login por texto $t"); it.click(); return }
+            }
+            // Por si quedara bajo el pliegue con el teclado abierto.
+            device.swipe(device.displayWidth/2, (device.displayHeight*0.70).toInt(),
+                device.displayWidth/2, (device.displayHeight*0.45).toInt(), 20)
+            sleep(900)
+        }
+        dumpHierarchy("login-fallo.xml")
+        throw AssertionError("No apareció button_login ni texto de login")
+    }
+
+    private fun dumpHierarchy(name: String) {
+        try {
+            outDir.mkdirs()
+            java.io.FileOutputStream(File(outDir, name)).use { device.dumpWindowHierarchy(it) }
+            Log.i("ScreenshotsTest", "jerarquía volcada en $name")
+        } catch (e: Exception) {
+            Log.w("ScreenshotsTest", "dumpHierarchy falló: ${e.message}")
+        }
     }
 
     private fun screenshot(name: String) {
