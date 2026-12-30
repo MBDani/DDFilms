@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Point
 import android.graphics.Rect
+import android.util.Log
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -54,8 +55,12 @@ class ScreenshotsTest {
         assertTrue("Falta el argumento de instrumentación 'password'", password.isNotEmpty())
 
         // Sesión limpia para que la primera pantalla sea el login.
+        Log.i("ScreenshotsTest", "pm clear")
         device.executeShellCommand("pm clear $pkg")
+        // pm clear borra también getExternalFilesDir: recrear salida.
+        outDir.mkdirs()
         launchApp()
+        Log.i("ScreenshotsTest", "app lanzada")
 
         // 1) Login
         val emailField = waitForRes("email_edit_text", 60_000)
@@ -141,6 +146,8 @@ class ScreenshotsTest {
     }
 
     private fun screenshot(name: String) {
+        outDir.mkdirs()
+        Log.i("ScreenshotsTest", "captura $name")
         val file = File(outDir, name)
         assertTrue("No se pudo guardar $name", device.takeScreenshot(file))
     }
