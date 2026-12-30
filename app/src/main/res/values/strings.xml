@@ -164,6 +164,9 @@
     <string name="shared_movie_collections">Shared movie collections</string>
     <string name="create_list_btn">Create list</string>
     <string name="empty_lists_message">You haven\'t created any lists yet. Create a new one!</string>
+    <string name="your_lists_section">Your lists</string>
+    <string name="lists_count_singular">1 list</string>
+    <string name="lists_count_plural">%d lists</string>
     <string name="unnamed_list">Unnamed list</string>
     <string name="no_movies_yet">No movies yet</string>
     <string name="movies_count_plural">%d movies</string>

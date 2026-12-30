@@ -116,10 +116,6 @@ class MovieDetailActivity : AppCompatActivity() {
     private var pendingCredits: Credits? = null
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
-    companion object {
-        private val API_KEY = ApiKeyManager.getInstance().apiKey ?: ""
-    }
-
     private fun startPostponedTransitionSafely() {
         if (!transitionStarted) {
             transitionStarted = true
@@ -136,10 +132,18 @@ class MovieDetailActivity : AppCompatActivity() {
     private fun scheduleDataFetch(movie: Movie) {
         if (hasLoadedData) return
         hasLoadedData = true
-        getMovieDetails(movie.id)
-        getMovieCredits(movie.id)
-        getWatchProviders(movie.id)
         initReviews(movie)
+        ApiKeyManager.getInstance().fetchApiKey { apiKey, _ ->
+            if (isDestroyed || isFinishing) return@fetchApiKey
+            if (apiKey.isNullOrBlank()) {
+                isLoadingState.value = false
+                return@fetchApiKey
+            }
+            tmdbService = TMDBClient.getClient(apiKey).create(TMDBService::class.java)
+            getMovieDetails(movie.id, apiKey)
+            getMovieCredits(movie.id, apiKey)
+            getWatchProviders(movie.id, apiKey)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -176,7 +180,7 @@ class MovieDetailActivity : AppCompatActivity() {
             }
         })
 
-        tmdbService = TMDBClient.getClient(API_KEY).create(TMDBService::class.java)
+        tmdbService = TMDBClient.getClient(ApiKeyManager.getInstance().apiKey ?: "").create(TMDBService::class.java)
         reviewUtil = ReviewUtil(this)
 
         currentMovie = intent.getParcelableExtra("movie")
@@ -617,9 +621,9 @@ class MovieDetailActivity : AppCompatActivity() {
         }
     }
 
-    private fun getMovieDetails(id: Int) {
+    private fun getMovieDetails(id: Int, apiKey: String) {
         val curTmdbLang = LanguageManager.getTmdbLanguage(this)
-        tmdbService.getMovieDetails(id, API_KEY, curTmdbLang).enqueue(object : Callback<MovieDetails> {
+        tmdbService.getMovieDetails(id, apiKey, curTmdbLang).enqueue(object : Callback<MovieDetails> {
             override fun onResponse(call: Call<MovieDetails>, response: Response<MovieDetails>) {
                 if (response.isSuccessful && response.body() != null) {
                     val details = response.body()!!
@@ -647,7 +651,7 @@ class MovieDetailActivity : AppCompatActivity() {
                         movieState.value?.titleEs.isNullOrBlank() || movieState.value?.overviewEs.isNullOrBlank()
                     }
                     if (needsAlt) {
-                        tmdbService.getMovieDetails(id, API_KEY, altLang).enqueue(object : Callback<MovieDetails> {
+                        tmdbService.getMovieDetails(id, apiKey, altLang).enqueue(object : Callback<MovieDetails> {
                             override fun onResponse(call: Call<MovieDetails>, res: Response<MovieDetails>) {
                                 if (res.isSuccessful && res.body() != null) {
                                     val altDetails = res.body()!!
@@ -690,8 +694,8 @@ class MovieDetailActivity : AppCompatActivity() {
         })
     }
 
-    private fun getMovieCredits(id: Int) {
-        tmdbService.getMovieCredits(id, API_KEY, LanguageManager.getTmdbLanguage(this)).enqueue(object : Callback<Credits> {
+    private fun getMovieCredits(id: Int, apiKey: String) {
+        tmdbService.getMovieCredits(id, apiKey, LanguageManager.getTmdbLanguage(this)).enqueue(object : Callback<Credits> {
             override fun onResponse(call: Call<Credits>, response: Response<Credits>) {
                 if (response.isSuccessful && response.body() != null) {
                     val resCredits = response.body()!!
@@ -710,8 +714,8 @@ class MovieDetailActivity : AppCompatActivity() {
         })
     }
 
-    private fun getWatchProviders(id: Int) {
-        tmdbService.getMovieWatchProviders(id, API_KEY).enqueue(object : Callback<WatchProvidersResponse> {
+    private fun getWatchProviders(id: Int, apiKey: String) {
+        tmdbService.getMovieWatchProviders(id, apiKey).enqueue(object : Callback<WatchProvidersResponse> {
             override fun onResponse(call: Call<WatchProvidersResponse>, response: Response<WatchProvidersResponse>) {
                 if (response.isSuccessful && response.body() != null) {
                     val countryData = response.body()?.results?.get("ES")
