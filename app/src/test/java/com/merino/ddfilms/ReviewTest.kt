@@ -53,4 +53,53 @@ class ReviewTest {
         assertFalse(reviewNeutral.isLikedByCurrentUser)
         assertFalse(reviewNeutral.isDislikedByCurrentUser)
     }
+
+    @Test
+    fun testReviewUpdateCopyTriggersStructuralInequality() {
+        val originalReview = Review(
+            id = "review_123",
+            userId = "user_author",
+            userName = "Alice",
+            movieId = 42,
+            rating = 3.0f,
+            reviewText = "Original text",
+            reviewDate = "Mon Jan 01 10:00:00 UTC 2026",
+            likeCount = listOf("user_1"),
+            dislikeCount = listOf("user_2"),
+            isLikedByCurrentUser = true,
+            isDislikedByCurrentUser = true
+        )
+
+        val updatedReview = originalReview.copy(
+            rating = 4.5f,
+            reviewText = "Updated text",
+            reviewDate = "Tue Jan 02 12:00:00 UTC 2026",
+            likeCount = emptyList(),
+            dislikeCount = emptyList(),
+            isLikedByCurrentUser = false,
+            isDislikedByCurrentUser = false
+        )
+
+        // Original review remains unchanged
+        assertEquals(3.0f, originalReview.rating)
+        assertEquals("Original text", originalReview.reviewText)
+        assertEquals("Mon Jan 01 10:00:00 UTC 2026", originalReview.reviewDate)
+        assertEquals(listOf("user_1"), originalReview.likeCount)
+        assertEquals(listOf("user_2"), originalReview.dislikeCount)
+        assertTrue(originalReview.isLikedByCurrentUser)
+        assertTrue(originalReview.isDislikedByCurrentUser)
+
+        // Updated review reflects new values and reset flags
+        assertEquals(4.5f, updatedReview.rating)
+        assertEquals("Updated text", updatedReview.reviewText)
+        assertEquals("Tue Jan 02 12:00:00 UTC 2026", updatedReview.reviewDate)
+        assertTrue(updatedReview.likeCount.isNullOrEmpty())
+        assertTrue(updatedReview.dislikeCount.isNullOrEmpty())
+        assertFalse(updatedReview.isLikedByCurrentUser)
+        assertFalse(updatedReview.isDislikedByCurrentUser)
+
+        // Structural inequality ensures Compose mutableStateOf<List<Review>> recomposes
+        assertNotEquals(originalReview, updatedReview)
+        assertNotEquals(listOf(originalReview), listOf(updatedReview))
+    }
 }
