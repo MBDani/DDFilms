@@ -66,18 +66,18 @@ class ScreenshotsTest {
         sleep(1_500)
         screenshot("01-login.png")
 
-        emailField.text = email
-        waitForRes("password_edit_text", 10_000).text = password
-        // Sin pressBack: el texto se pone por código, el teclado no está
-        // abierto y Back saldría de la pantalla de login.
-        sleep(800)
+        fillLogin(email, password)
         clickLoginButton()
+        waitForHome(email, password)
 
-        // Diálogo de notificaciones de la primera entrada, si aparece.
-        clickTextIfPresent(listOf("Ahora no", "Not Now"), 20_000)
-
-        // 2) Populares (pantalla inicial tras login)
-        waitForAnyText(listOf("Tendencias de la Semana", "Popular"), 60_000)
+        // 2) Populares (pantalla inicial tras login). «Tendencias» solo
+        // aparece si TMDB devolvió películas; la barra inferior es el
+        // indicador fiable de que estamos en MainActivity.
+        waitForAnyText(
+            listOf("Tendencias de la Semana", "Favoritas del Público",
+                "No se encontraron películas populares"),
+            45_000
+        )
         sleep(9_000) // que carguen backdrops y pósters
         screenshot("02-populares.png")
 
@@ -178,6 +178,71 @@ class ScreenshotsTest {
             sleep(700)
         }
         Log.i("ScreenshotsTest", "ensureLoggedOut: estado no reconocido, sigo")
+    }
+
+
+    private fun fillLogin(email: String, password: String) {
+        val emailField = waitForRes("email_edit_text", 15_000)
+        emailField.click(); sleep(400)
+        emailField.text = email
+        val pwField = waitForRes("password_edit_text", 10_000)
+        pwField.click(); sleep(400)
+        pwField.text = password
+        sleep(600)
+        // Verificar longitudes sin registrar valores.
+        val eLen = device.findObject(By.res(pkg, "email_edit_text"))?.text?.length ?: -1
+        val pLen = device.findObject(By.res(pkg, "password_edit_text"))?.text?.length ?: -1
+        Log.i("ScreenshotsTest", "login rellenado: emailLen=$eLen pwLen=$pLen")
+        if (eLen != email.length) {
+            Log.w("ScreenshotsTest", "email no coincide, reintentando relleno")
+            device.findObject(By.res(pkg, "email_edit_text"))?.let { it.text = email }
+            sleep(500)
+        }
+    }
+
+    private fun onHome(): Boolean =
+        device.findObject(By.res(pkg, "bottom_navigation")) != null ||
+            device.findObject(By.res(pkg, "nav_popular")) != null ||
+            findText("Tendencias de la Semana") != null
+
+    private fun onLogin(): Boolean =
+        device.findObject(By.res(pkg, "email_edit_text")) != null
+
+    /** Espera MainActivity tras login, con diagnóstico y un reintento. */
+    private fun waitForHome(email: String, password: String) {
+        val start = System.currentTimeMillis()
+        var diagnosed = false
+        var retried = false
+        while (System.currentTimeMillis() - start < 100_000) {
+            // Diálogo de notificaciones de primera entrada.
+            for (t in listOf("Ahora no", "Not Now")) {
+                findText(t)?.let {
+                    Log.i("ScreenshotsTest", "diálogo notificaciones: $t")
+                    it.click(); sleep(1_200)
+                }
+            }
+            if (onHome()) {
+                Log.i("ScreenshotsTest", "en inicio tras ${System.currentTimeMillis()-start}ms")
+                return
+            }
+            val elapsed = System.currentTimeMillis() - start
+            if (!diagnosed && elapsed > 12_000) {
+                diagnosed = true
+                Log.i("ScreenshotsTest", "diagnóstico tras login: login=${onLogin()} home=${onHome()}")
+                screenshot("01b-tras-login.png")
+                dumpHierarchy("tras-login.xml")
+            }
+            if (!retried && elapsed > 35_000 && onLogin()) {
+                retried = true
+                Log.w("ScreenshotsTest", "sigue en login, reintentando una vez")
+                fillLogin(email, password)
+                clickLoginButton()
+            }
+            sleep(900)
+        }
+        screenshot("01b-tras-login.png")
+        dumpHierarchy("tras-login.xml")
+        throw AssertionError("No se llegó a inicio tras login (login=${onLogin()})")
     }
 
     private fun clickLoginButton() {
