@@ -1,16 +1,14 @@
 package com.merino.ddfilms.notifications
 
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
-import java.util.Locale
 
 class DDFilmsMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        saveTokenToFirestore(token)
+        NotificationHelper.saveFcmTokenToFirestore(token)
     }
 
     override fun onMessageReceived(remoteMessage: RemoteMessage) {
@@ -41,16 +39,5 @@ class DDFilmsMessagingService : FirebaseMessagingService() {
         if (body.isNotEmpty()) {
             NotificationHelper.showNotification(applicationContext, title, body)
         }
-    }
-
-    private fun saveTokenToFirestore(token: String) {
-        val currentUid = FirebaseAuth.getInstance().currentUser?.uid ?: return
-        val userRef = FirebaseFirestore.getInstance().collection("users").document(currentUid)
-        userRef.update("fcmToken", token)
-            .addOnFailureListener {
-                val data = HashMap<String, Any>()
-                data["fcmToken"] = token
-                userRef.set(data, com.google.firebase.firestore.SetOptions.merge())
-            }
     }
 }

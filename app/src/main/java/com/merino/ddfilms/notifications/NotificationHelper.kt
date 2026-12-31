@@ -7,8 +7,12 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.messaging.FirebaseMessaging
 import com.merino.ddfilms.R
 import com.merino.ddfilms.ui.MainActivity
@@ -78,5 +82,33 @@ object NotificationHelper {
         if (listId.isEmpty()) return
         val topicName = "list_$listId"
         FirebaseMessaging.getInstance().subscribeToTopic(topicName)
+    }
+
+    /**
+     * Sincroniza el token FCM actual del dispositivo con Firestore.
+     * Necesario porque onNewToken() no vuelve a ejecutarse si el usuario inicia sesión
+     * en un dispositivo que ya tenía un token creado.
+     */
+    fun syncFcmTokenToFirestore() {
+        val currentUid = FirebaseAuth.getInstance().currentUser?.uid ?: return
+        FirebaseMessaging.getInstance().token
+            .addOnSuccessListener { token ->
+                if (token.isNotBlank()) {
+                    saveFcmTokenToFirestore(token, currentUid)
+                }
+            }
+            .addOnFailureListener { e ->
+                Log.w("NotificationHelper", "No se pudo obtener el token FCM: ${e.message}")
+            }
+    }
+
+    fun saveFcmTokenToFirestore(token: String, uid: String? = FirebaseAuth.getInstance().currentUser?.uid) {
+        val currentUid = uid ?: return
+        if (token.isBlank()) return
+        val userRef = FirebaseFirestore.getInstance().collection("users").document(currentUid)
+        userRef.set(mapOf("fcmToken" to token), SetOptions.merge())
+            .addOnFailureListener { e ->
+                Log.w("NotificationHelper", "No se pudo guardar el token FCM: ${e.message}")
+            }
     }
 }

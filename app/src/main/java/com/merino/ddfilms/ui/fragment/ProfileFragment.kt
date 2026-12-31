@@ -248,6 +248,9 @@ class ProfileFragment : Fragment() {
             .putBoolean("notifications_prompted", true)
             .apply()
         notificationsEnabledState.value = enabled
+        if (enabled) {
+            com.merino.ddfilms.notifications.NotificationHelper.syncFcmTokenToFirestore()
+        }
     }
 
     private fun openExternalUrl(url: String) {

@@ -18,6 +18,7 @@ import com.merino.ddfilms.model.Movie
 import com.merino.ddfilms.model.MovieLists
 import com.merino.ddfilms.model.Review
 import com.merino.ddfilms.model.ReviewReport
+import com.merino.ddfilms.notifications.PushNotificationClient
 import com.merino.ddfilms.ui.auth.LoginActivity
 import com.merino.ddfilms.utils.MovieDateUtils
 import com.merino.ddfilms.utils.StringUtils.MOVIE_LIST
@@ -615,7 +616,7 @@ class FirebaseManager {
             notifData["listId"] = documentSnapshot.id
             notifData["createdAt"] = System.currentTimeMillis()
 
-            firebaseFirestore.collection("notifications").add(notifData)
+            PushNotificationClient.sendNotification(notifData)
         }
     }
 
@@ -641,7 +642,7 @@ class FirebaseManager {
         notifData["movieId"] = review.movieId
         notifData["createdAt"] = System.currentTimeMillis()
 
-        firebaseFirestore.collection("notifications").add(notifData)
+        PushNotificationClient.sendNotification(notifData)
     }
 
     fun updateReview(review: Review, callback: TaskCompletionCallback<Review>) {

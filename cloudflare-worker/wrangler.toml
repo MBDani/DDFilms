@@ -1,0 +1,10 @@
+name = "ddfilms-notifications"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+FIREBASE_PROJECT_ID = "ddfilms"
+
+# Secret obligatorio (NO subir nunca a Git):
+#   npx wrangler secret put FIREBASE_SERVICE_ACCOUNT
+# Pega el contenido completo del JSON de la clave de cuenta de servicio de Firebase.

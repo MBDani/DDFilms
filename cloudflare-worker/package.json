@@ -1,0 +1,14 @@
+{
+  "name": "ddfilms-notification-worker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cloudflare Worker gratuito para enviar notificaciones push de DDFilms vía FCM HTTP v1 API",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "check": "node --check src/index.js"
+  },
+  "devDependencies": {
+    "wrangler": "^3.99.0"
+  }
+}
