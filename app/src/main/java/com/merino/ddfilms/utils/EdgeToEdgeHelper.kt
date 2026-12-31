@@ -10,31 +10,53 @@ object EdgeToEdgeHelper {
 
     /**
      * Applies window insets to the given view as padding.
+     * Captures the view's initial padding so repeated inset dispatches (e.g. keyboard open/close)
+     * never accumulate padding.
      * @param view The view to apply padding to.
      * @param applyTop Whether to apply the top system bar inset (status bar).
-     * @param applyBottom Whether to apply the bottom system bar inset (navigation bar).
+     * @param applyBottom Whether to apply the bottom system bar inset (navigation bar / IME).
      * @param applyLeft Whether to apply the left system bar inset (display cutout/landscape).
      * @param applyRight Whether to apply the right system bar inset (display cutout/landscape).
+     * @param includeIme Whether to include IME (soft keyboard) insets along with system bars.
      */
     @JvmStatic
-    fun applyWindowInsets(view: View, applyTop: Boolean, applyBottom: Boolean, applyLeft: Boolean, applyRight: Boolean) {
+    @JvmOverloads
+    fun applyWindowInsets(
+        view: View,
+        applyTop: Boolean,
+        applyBottom: Boolean,
+        applyLeft: Boolean,
+        applyRight: Boolean,
+        includeIme: Boolean = false
+    ) {
+        val initialPaddingLeft = view.paddingLeft
+        val initialPaddingTop = view.paddingTop
+        val initialPaddingRight = view.paddingRight
+        val initialPaddingBottom = view.paddingBottom
+
         ViewCompat.setOnApplyWindowInsetsListener(view) { v, windowInsets ->
-            val insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
-            
+            val types = if (includeIme) {
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime()
+            } else {
+                WindowInsetsCompat.Type.systemBars()
+            }
+            val insets = windowInsets.getInsets(types)
+
             val left = if (applyLeft) insets.left else 0
             val top = if (applyTop) insets.top else 0
             val right = if (applyRight) insets.right else 0
             val bottom = if (applyBottom) insets.bottom else 0
 
             v.setPadding(
-                v.paddingLeft + left,
-                v.paddingTop + top,
-                v.paddingRight + right,
-                v.paddingBottom + bottom
+                initialPaddingLeft + left,
+                initialPaddingTop + top,
+                initialPaddingRight + right,
+                initialPaddingBottom + bottom
             )
-            
+
             windowInsets
         }
+        ViewCompat.requestApplyInsets(view)
     }
 
     /**

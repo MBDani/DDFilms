@@ -25,7 +25,11 @@ class ForgotPasswordActivity : AppCompatActivity() {
 
         EdgeToEdgeHelper.applyWindowInsets(
             findViewById(R.id.forgot_password_container),
-            true, true, true, true
+            applyTop = true,
+            applyBottom = true,
+            applyLeft = true,
+            applyRight = true,
+            includeIme = true
         )
     }
 
