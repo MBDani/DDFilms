@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.os.Build
-import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.google.firebase.messaging.FirebaseMessaging
@@ -73,21 +72,11 @@ object NotificationHelper {
 
     fun subscribeToGeneralTopics() {
         FirebaseMessaging.getInstance().subscribeToTopic("all_reviews")
-            .addOnCompleteListener { task ->
-                if (task.isSuccessful) {
-                    Log.d("NotificationHelper", "Subscripto con éxito a 'all_reviews'")
-                }
-            }
     }
 
     fun subscribeToListTopic(listId: String) {
         if (listId.isEmpty()) return
         val topicName = "list_$listId"
         FirebaseMessaging.getInstance().subscribeToTopic(topicName)
-            .addOnCompleteListener { task ->
-                if (task.isSuccessful) {
-                    Log.d("NotificationHelper", "Subscripto a topic $topicName")
-                }
-            }
     }
 }

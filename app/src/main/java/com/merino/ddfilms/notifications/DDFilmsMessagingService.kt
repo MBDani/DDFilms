@@ -1,6 +1,5 @@
 package com.merino.ddfilms.notifications
 
-import android.util.Log
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.messaging.FirebaseMessagingService
@@ -11,19 +10,16 @@ class DDFilmsMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        Log.d(TAG, "Nuevo FCM Token recibido: $token")
         saveTokenToFirestore(token)
     }
 
     override fun onMessageReceived(remoteMessage: RemoteMessage) {
         super.onMessageReceived(remoteMessage)
-        Log.d(TAG, "Mensaje FCM recibido de: ${remoteMessage.from}")
 
         val data = remoteMessage.data
         val currentUid = FirebaseAuth.getInstance().currentUser?.uid
         val senderUid = data["senderUid"]
         if (currentUid != null && senderUid == currentUid) {
-            Log.d(TAG, "Omitiendo notificación recibida creada por el propio usuario ($senderUid)")
             return
         }
 
@@ -56,9 +52,5 @@ class DDFilmsMessagingService : FirebaseMessagingService() {
                 data["fcmToken"] = token
                 userRef.set(data, com.google.firebase.firestore.SetOptions.merge())
             }
-    }
-
-    companion object {
-        private const val TAG = "DDFilmsMessagingService"
     }
 }
