@@ -72,6 +72,7 @@ class ScreenshotsTest {
         // antes de lanzar; el test además pasa sin ese grant descartando
         // el diálogo de la app y el permiso del sistema.
         step("01-arranque") {
+            forceDarkMode()
             launchApp()
             ensureLoggedOutBestEffort()
             if (onLogin()) {
@@ -162,6 +163,30 @@ class ScreenshotsTest {
     // ------------------------------------------------------------------
     // Pasos
     // ------------------------------------------------------------------
+
+    /**
+     * Modo oscuro para las capturas de la ficha, doble capa:
+     * 1. Sistema: `cmd uimode night yes` — la app por defecto sigue al
+     *    sistema (theme_mode=system en DDFilmsApplication), así que
+     *    AppCompat y Compose (isSystemInDarkTheme) entran en oscuro.
+     * 2. Preferencia: theme_mode=dark en "Preferences" (clave exacta de
+     *    DDFilmsApplication/ProfileFragment) para que el oscuro persista
+     *    si la app se recrea o se relanza durante el flujo.
+     * El workflow además hace `adb shell cmd uimode night yes` antes de
+     * la instrumentación; esto es la red de seguridad si no se aplica.
+     */
+    private fun forceDarkMode() {
+        runCatching {
+            val out = device.executeShellCommand("cmd uimode night yes").trim()
+            log("modo oscuro sistema: cmd uimode night yes -> $out")
+        }.onFailure { log("modo oscuro sistema falló: ${it.message}") }
+        runCatching {
+            context.getSharedPreferences("Preferences", Context.MODE_PRIVATE)
+                .edit().putString("theme_mode", "dark").commit()
+            log("modo oscuro preferencia: theme_mode=dark")
+        }.onFailure { log("modo oscuro preferencia falló: ${it.message}") }
+        sleep(1_500) // que el cambio de uiMode se asiente antes de lanzar
+    }
 
     private fun launchApp() {
         val intent = context.packageManager.getLaunchIntentForPackage(pkg)!!.apply {
