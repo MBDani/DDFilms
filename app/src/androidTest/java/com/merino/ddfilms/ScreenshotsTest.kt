@@ -1136,10 +1136,52 @@ class ScreenshotsTest {
     }
 
     // ------------------------------------------------------------------
-    // Diálogos: notificaciones de la app + permiso del sistema
+    // Diálogos: ANR/permiso del sistema + notificaciones de la app
     // ------------------------------------------------------------------
 
-    private fun dismissDialogs(): Boolean = dismissNotificationDialog()
+    private fun dismissDialogs(): Boolean =
+        dismissSystemDialogs() || dismissNotificationDialog()
+
+    /**
+     * Descarta diálogos del sistema que tapan la app, en especial el
+     * ANR «<app> isn't responding» / «<app> no responde» (run #19:
+     * «Pixel Launcher isn't responding» sobre el login en oscuro, con
+     * «Close app» / «Wait»). Preferencia: Wait/Esperar, para no cerrar
+     * nada; si no aparece, Close app/Cerrar. También cubre el permiso
+     * del sistema. Se llama en cada vuelta de waitFor, antes de cada
+     * captura (screenshot) y en la navegación (clickBottomNav/scroll),
+     * igual que el diálogo de notificaciones.
+     */
+    private fun dismissSystemDialogs(): Boolean {
+        val anr = findTextContainsCI("isn't responding")
+            ?: findTextContainsCI("isn’t responding")
+            ?: findTextContainsCI("not responding")
+            ?: findTextContainsCI("no responde")
+        if (anr != null) {
+            log("diálogo ANR detectado: ${anr.text}")
+            // Botones del diálogo ANR por id del sistema.
+            for (id in listOf("aerr_wait", "aerr_close")) {
+                device.findObject(By.res("android", id))?.let {
+                    log("ANR: pulso android:id/$id")
+                    it.click(); sleep(1_500)
+                    return true
+                }
+            }
+            for (t in listOf(
+                "Wait", "Esperar", "Close app", "Cerrar aplicación",
+                "Cerrar la aplicación", "Cerrar"
+            )) {
+                findTextExactCI(t)?.let {
+                    log("ANR: pulso $t")
+                    it.click(); sleep(1_500)
+                    return true
+                }
+            }
+            log("ANR sin botones localizables, sigo esperando")
+            return false
+        }
+        return dismissSystemPermissionDialog()
+    }
 
     /**
      * Descarta el permiso del sistema (POST_NOTIFICATIONS) si está
