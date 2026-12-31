@@ -62,6 +62,12 @@
     <string name="edit">Edit</string>
     <string name="share_private_link">Share private link</string>
     <string name="create_new_list">Create new list</string>
+    <string name="create_list_modal_subtitle">Organize and share your favorite movies</string>
+    <string name="create_list_name_placeholder">e.g., Mind-Bending Sci-Fi</string>
+    <string name="list_suggestion_favorites">Favorites</string>
+    <string name="list_suggestion_scifi">Sci-Fi</string>
+    <string name="list_suggestion_weekend">Weekend</string>
+    <string name="list_suggestion_classics">Classics</string>
     <string name="create">Create</string>
     <string name="list_name_hint">List name</string>
     <string name="choose_avatar">Choose your avatar</string>
@@ -74,6 +80,10 @@
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
     <string name="theme_system">System</string>
+    <string name="language_section_title">Application Language</string>
+    <string name="language_es">Spanish</string>
+    <string name="language_en">English</string>
+    <string name="language_system">System</string>
     <string name="notifications_card_title">Notifications</string>
     <string name="notifications_card_desc">Receive updates and alerts on your device</string>
     <string name="notifications_dialog_title">Enable Notifications</string>
@@ -160,17 +170,260 @@
     <string name="shared_movie_collections">Shared movie collections</string>
     <string name="create_list_btn">Create list</string>
     <string name="empty_lists_message">You haven\'t created any lists yet. Create a new one!</string>
+    <string name="your_lists_section">Your lists</string>
+    <string name="lists_count_singular">1 list</string>
+    <string name="lists_count_plural">%d lists</string>
     <string name="unnamed_list">Unnamed list</string>
     <string name="no_movies_yet">No movies yet</string>
     <string name="movies_count_plural">%d movies</string>
     <string name="movies_count_singular">1 movie</string>
     <string name="added_by_user">Added by: %s</string>
     <string name="common_user">Common</string>
-    <string name="add_movies_button">+ Add movies</string>
+    <string name="add_movies_button">Add movies</string>
     <string name="list_options_title">List options</string>
     <string name="edit_list_name">Edit list name</string>
     <string name="share_list">Share list</string>
     <string name="delete_list">Delete list</string>
     <string name="delete_list_confirm_title">Delete list?</string>
     <string name="delete_list_confirm_desc">Are you sure you want to delete the list \'%s\'? This action cannot be undone.</string>
+
+    <!-- Notification Strings -->
+    <string name="notification_movie_added_title">New movie in %s!</string>
+    <string name="notification_movie_added_body">%1$s added \"%2$s\" to %3$s</string>
+    <string name="notification_new_review_title">New review on DDFilms!</string>
+    <string name="notification_new_review_body">%1$s posted a review of \"%2$s\"</string>
+
+    <!-- General UI &amp; Accessibility -->
+    <string name="close">Close</string>
+    <string name="close_modal">Close modal</string>
+    <string name="edit_profile_pic_desc">Edit profile picture</string>
+    <string name="clear_text">Clear text</string>
+    <string name="voice_search_desc">Voice search</string>
+    <string name="filters_desc">Filters</string>
+    <string name="back_arrow_desc">Back</string>
+    <string name="clear">Clear</string>
+
+    <!-- SearchFragment Genres -->
+    <string name="genre_all">All</string>
+    <string name="genre_action">Action</string>
+    <string name="genre_comedy">Comedy</string>
+    <string name="genre_drama">Drama</string>
+    <string name="genre_scifi">Sci-Fi</string>
+    <string name="genre_horror">Horror</string>
+    <string name="genre_animation">Animation</string>
+    <string name="genre_thriller">Thriller</string>
+    <string name="genre_adventure">Adventure</string>
+    <string name="genre_romance">Romance</string>
+    <string name="genre_documentary">Documentary</string>
+
+    <!-- SearchFragment Sort Options -->
+    <string name="sort_popularity_desc">Most Popular</string>
+    <string name="sort_vote_average_desc">Top Rated</string>
+    <string name="sort_primary_release_date_desc">Most Recent</string>
+
+    <!-- SearchFragment UI -->
+    <string name="voice_search_prompt">Speak to search movies…</string>
+    <string name="voice_search_unavailable">Voice service is not available</string>
+    <string name="movies_found_count">%d movies found</string>
+    <string name="searching_movies">Searching for the best movies…</string>
+    <string name="no_cinematic_results">No cinematic results</string>
+    <string name="filter_empty_hint_active">Try changing or resetting the applied filters.</string>
+    <string name="filter_empty_hint_query">Try typing another search.</string>
+    <string name="clear_filters">Clear Filters</string>
+    <string name="filter_summary_label">Filters:</string>
+    <string name="filter_badge_genre">Genre: %s</string>
+    <string name="filter_badge_order">Order: %s</string>
+    <string name="filter_badge_year">Year: %s</string>
+    <string name="filter_badge_rating">Rating: %s+</string>
+    <string name="filters_and_sorting">Filters &amp; Sorting</string>
+    <string name="reset">Reset</string>
+    <string name="order_by">Sort by</string>
+    <string name="release_year">Release Year</string>
+    <string name="year_all">All</string>
+    <string name="min_rating">Minimum Rating</string>
+    <string name="rating_all">All</string>
+    <string name="apply_filters">Apply Filters</string>
+
+    <!-- PopularFragment -->
+    <string name="no_popular_movies">No popular movies found</string>
+    <string name="trending_this_week">Trending this Week</string>
+    <string name="audience_favorites">Audience Favorites</string>
+
+    <!-- ReviewsFragment -->
+    <string name="community_reviews_title">Community Reviews</string>
+    <string name="tab_recent">Most Recent</string>
+    <string name="tab_oldest">Oldest</string>
+    <string name="tab_likes">Likes</string>
+    <string name="tab_dislikes">Dislikes</string>
+    <string name="tab_highest_rating">Highest Rating</string>
+    <string name="tab_lowest_rating">Lowest Rating</string>
+    <string name="no_reviews_available">No reviews available.</string>
+    <string name="default_user_name">User</string>
+    <string name="default_movie_title">Movie</string>
+    <string name="login_to_interact_reviews">Sign in to interact with reviews</string>
+
+    <!-- Diary &amp; Watchlist -->
+    <string name="my_movie_diary">My Movie Diary</string>
+    <string name="empty_diary_message">You haven\'t recorded any views in your diary yet.</string>
+    <string name="pending_movies_title">Watchlist Movies</string>
+    <string name="empty_watchlist_message">Your watchlist is empty.</string>
+
+    <!-- Activities &amp; Titles -->
+    <string name="adding_movies_to_list">Adding movies to %s</string>
+    <string name="edit_list">Edit list</string>
+    <string name="profile_avatar_desc">Profile Avatar</string>
+
+    <!-- Notification Channel &amp; Defaults -->
+    <string name="notification_channel_name">DDFilms Notifications</string>
+    <string name="notification_channel_desc">Notifications for shared lists and reviews</string>
+    <string name="notification_default_movie">a movie</string>
+    <string name="notification_default_user">A user</string>
+
+    <!-- Report Review (UGC) -->
+    <string name="report_review_action">Report</string>
+    <string name="report_review_title">Report review</string>
+    <string name="report_review_subtitle">Help us keep a respectful community. A reason is optional.</string>
+    <string name="report_reason_spam">Spam or advertising</string>
+    <string name="report_reason_spoilers">Unmarked spoilers</string>
+    <string name="report_reason_offensive">Offensive or inappropriate content</string>
+    <string name="report_reason_other">Other reason</string>
+    <string name="report_details_hint">Additional details (optional)</string>
+    <string name="report_review_submit">Submit report</string>
+    <string name="report_review_success">Report submitted. Thank you for your help.</string>
+    <string name="report_review_error">Could not submit report. Please try again.</string>
+
+    <!-- About &amp; Legal -->
+    <string name="about_section_title">About</string>
+    <string name="about_version_label">Version</string>
+    <string name="about_version_value">Version %s</string>
+    <string name="privacy_policy_label">Privacy policy</string>
+    <string name="privacy_policy_url">https://shimmering-puffpuff-0e63fa.netlify.app/privacy</string>
+    <string name="tmdb_attribution_text">This product uses the TMDB API but is not endorsed or certified by TMDB</string>
+    <string name="tmdb_website_label">themoviedb.org</string>
+    <string name="tmdb_website_url">https://www.themoviedb.org/</string>
+    <string name="open_link_error">No application found to open this link.</string>
+
+    <!-- Delete Account -->
+    <string name="delete_account_button">Delete account</string>
+    <string name="delete_account_helper">Permanently deletes your account and all your data.</string>
+    <string name="delete_account_title">Delete account</string>
+    <string name="delete_account_warning">This action is irreversible. Your account, profile, diary, watchlist, published reviews, and participation in shared lists will be permanently deleted.</string>
+    <string name="delete_account_confirm_identity">Confirm your identity</string>
+    <string name="delete_account_password_hint">Current password</string>
+    <string name="delete_account_toggle_password">Show or hide password</string>
+    <string name="delete_account_confirm_button">Delete permanently</string>
+    <string name="delete_account_success">Your account has been permanently deleted.</string>
+    <string name="delete_account_error_invalid_password">The password entered is incorrect.</string>
+    <string name="delete_account_error_reauth">Could not verify your identity. Please try again.</string>
+    <string name="delete_account_error_lists">Failed to remove your account from lists. Please try again.</string>
+    <string name="delete_account_error_reviews">Failed to delete your reviews. Please try again.</string>
+    <string name="delete_account_error_diary">Failed to delete your diary. Please try again.</string>
+    <string name="delete_account_error_watchlist">Failed to delete your watchlist. Please try again.</string>
+    <string name="delete_account_error_profile">Failed to delete your profile data. Please try again.</string>
+    <string name="delete_account_error_auth">Your data was processed, but your Firebase Auth account could not be deleted. Please try again now.</string>
+
+    <!-- Editable Added Date -->
+    <string name="added_today_on">Added today · %s</string>
+    <string name="added_yesterday_on">Added yesterday · %s</string>
+    <string name="added_no_date">No date</string>
+    <string name="edit_added_date_title">Change date</string>
+    <string name="select_added_date_title">Added date</string>
+    <string name="edit_date_for_movie_subtitle">Move \"%1$s\" (current: %2$s)</string>
+    <string name="edit_date_for_group_subtitle">Update all %1$d movies from %2$s</string>
+    <string name="edit_date_for_selected_subtitle">Move %d selected movies to another date</string>
+    <string name="select_date_when_adding_subtitle">Automatically defaults to today, or pick another day</string>
+    <string name="date_quick_today">Today · %s</string>
+    <string name="date_quick_yesterday">Yesterday · %s</string>
+    <string name="existing_dates_in_list_title">Dates already in this list</string>
+    <string name="existing_dates_in_list_hint">Tap a date to group there directly</string>
+    <string name="pick_custom_date_button">Pick another date from calendar</string>
+    <string name="custom_date_selected_label">Selected date: %s</string>
+    <string name="save_date_button">Save date</string>
+    <string name="change_date_action">Change</string>
+    <string name="edit_movie_date_desc">Change movie date</string>
+    <string name="edit_group_date_desc">Change group date</string>
+    <string name="add_to_this_date_desc">Add movie to %s</string>
+    <string name="adding_with_date_label">Date: %s</string>
+    <string name="adding_with_date_today">Today (%s)</string>
+    <string name="selected_movies_count">%d selected</string>
+    <string name="move_selected_to_date">Move date</string>
+    <string name="date_updated_success">Date updated</string>
+    <string name="sections_count_subtitle">%1$d movies · %2$d dates</string>
+
+    <!-- Actor Detail Screen -->
+    <string name="actor_biography_title">Biography</string>
+    <string name="actor_known_for_title">Known For</string>
+    <string name="actor_top_credits">Top Credits</string>
+    <string name="actor_photo_gallery_title">Photo Gallery</string>
+    <string name="actor_tap_to_inspect">Tap to inspect</string>
+    <string name="actor_full_filmography_title">Full Filmography</string>
+    <string name="actor_personal_info_title">Personal Info</string>
+    <string name="actor_links_title">Links</string>
+    <string name="actor_also_known_as">Also known as</string>
+    <string name="actor_stat_movies">Movies</string>
+    <string name="actor_stat_avg_rating">Avg Rating</string>
+    <string name="actor_stat_career">Active</string>
+    <string name="actor_stat_popularity">Score</string>
+    <string name="actor_popularity_badge">%s Popularity</string>
+    <string name="actor_born">Born</string>
+    <string name="actor_died">Died</string>
+    <string name="actor_age_years">%d years</string>
+    <string name="actor_place_of_birth">Place of birth</string>
+    <string name="actor_read_more">Read more</string>
+    <string name="actor_read_less">Read less</string>
+    <string name="actor_no_biography">No biography available for this person.</string>
+    <string name="actor_bio_english_fallback">Biography shown in English</string>
+    <string name="actor_imdb_awards_label">IMDb · Awards &amp; Oscars</string>
+    <string name="actor_website_label">Website</string>
+    <string name="actor_tab_cast">Cast (%d)</string>
+    <string name="actor_tab_crew">Crew (%d)</string>
+    <string name="actor_sort_recent">Recent</string>
+    <string name="actor_sort_rating">Top Rated</string>
+    <string name="actor_sort_popular">Popular</string>
+    <string name="actor_show_all">Show all (%d)</string>
+    <string name="actor_show_more">Show more (%1$d of %2$d)</string>
+    <string name="actor_show_less">Show less</string>
+    <string name="actor_no_filmography">No filmography available.</string>
+    <string name="actor_filmography_search_hint">Search movie or role…</string>
+    <string name="actor_filmography_search_empty">No movies matching \"%s\" found in their filmography.</string>
+    <string name="actor_filmography_clear_search">Clear search</string>
+    <string name="actor_role_unknown">Role not specified</string>
+    <string name="actor_error_loading">Could not load actor details.</string>
+    <string name="actor_retry">Retry</string>
+    <string name="actor_photo_counter">%1$d / %2$d</string>
+    <string name="actor_dept_acting">Acting</string>
+    <string name="actor_dept_directing">Directing</string>
+    <string name="actor_dept_production">Production</string>
+    <string name="actor_dept_writing">Writing</string>
+    <string name="actor_dept_camera">Camera</string>
+    <string name="actor_dept_sound">Sound</string>
+    <string name="actor_dept_editing">Editing</string>
+    <string name="actor_dept_art">Art</string>
+    <string name="actor_dept_vfx">Visual Effects</string>
+    <string name="actor_gender_female">Female</string>
+    <string name="actor_gender_male">Male</string>
+    <string name="actor_gender_non_binary">Non-binary</string>
+    <string name="actor_no_link_app">No app available to open this link.</string>
+    <string name="actor_awards_title">Awards &amp; Honors</string>
+    <string name="actor_award_career_note">Honour for their career, not a single film</string>
+    <string name="actor_awards_oscar_singular">1 Oscar</string>
+    <string name="actor_awards_oscar_plural">%d Oscars</string>
+    <string name="actor_awards_total_singular">1 award</string>
+    <string name="actor_awards_total_plural">%d awards</string>
+    <string name="actor_awards_show_all">Show all awards (%d)</string>
+    <string name="actor_awards_show_less">Show fewer awards</string>
+    <string name="actor_awards_imdb_note">View full awards &amp; nominations on IMDb</string>
+    <string name="actor_role_actor">Actor</string>
+    <string name="actor_role_actress">Actress</string>
+    <string name="actor_role_director_m">Director</string>
+    <string name="actor_role_director_f">Director</string>
+    <string name="actor_role_writer">Writer</string>
+    <string name="actor_role_producer_m">Producer</string>
+    <string name="actor_role_producer_f">Producer</string>
+    <string name="actor_stat_acted">As Actor</string>
+    <string name="actor_stat_acted_f">As Actress</string>
+    <string name="actor_stat_directed">Directed</string>
+    <string name="actor_stat_crew">Crew</string>
+    <string name="actor_stat_awards">Awards</string>
+    <string name="actor_tab_directing">Directing (%d)</string>
 </resources>

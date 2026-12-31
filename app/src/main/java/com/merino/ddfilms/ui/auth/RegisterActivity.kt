@@ -1,7 +1,6 @@
 package com.merino.ddfilms.ui.auth
 
 import android.content.Intent
-import android.content.SharedPreferences
 import android.os.Bundle
 import android.text.TextUtils
 import android.view.View
@@ -15,13 +14,13 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.merino.ddfilms.R
 import com.merino.ddfilms.model.User
 import com.merino.ddfilms.ui.MainActivity
+import com.merino.ddfilms.utils.AnalyticsHelper
 import com.merino.ddfilms.utils.EdgeToEdgeHelper
 
 class RegisterActivity : AppCompatActivity() {
 
     private lateinit var mAuth: FirebaseAuth
     private lateinit var firebaseFirestore: FirebaseFirestore
-    private lateinit var preferences: SharedPreferences
     private lateinit var edtEmail: EditText
     private lateinit var edtPw: EditText
     private lateinit var edtUser: EditText
@@ -32,7 +31,6 @@ class RegisterActivity : AppCompatActivity() {
 
         mAuth = FirebaseAuth.getInstance()
         firebaseFirestore = FirebaseFirestore.getInstance()
-        preferences = getSharedPreferences("Preferences", MODE_PRIVATE)
 
         edtUser = findViewById(R.id.user_edt)
         edtEmail = findViewById(R.id.email_edt)
@@ -40,7 +38,11 @@ class RegisterActivity : AppCompatActivity() {
 
         EdgeToEdgeHelper.applyWindowInsets(
             findViewById(R.id.register_container),
-            true, true, true, true
+            applyTop = true,
+            applyBottom = true,
+            applyLeft = true,
+            applyRight = true,
+            includeIme = true
         )
     }
 
@@ -80,7 +82,7 @@ class RegisterActivity : AppCompatActivity() {
                     if (firebaseUser == null) {
                         Toast.makeText(this, R.string.error_getting_user, Toast.LENGTH_SHORT).show()
                     } else {
-                        createUser(firebaseUser, user, email, password)
+                        createUser(firebaseUser, user, email)
                     }
                 } else {
                     if (task.exception is FirebaseAuthUserCollisionException) {
@@ -95,20 +97,14 @@ class RegisterActivity : AppCompatActivity() {
         }
     }
 
-    private fun createUser(firebaseUser: FirebaseUser, user: String, email: String, password: String) {
+    private fun createUser(firebaseUser: FirebaseUser, user: String, email: String) {
         val userModel = User(user, email)
 
         try {
             firebaseFirestore.collection("users").document(firebaseUser.uid).set(userModel)
                 .addOnSuccessListener {
+                    AnalyticsHelper.logSignUp(this)
                     Toast.makeText(this, R.string.data_stored_cloud, Toast.LENGTH_SHORT).show()
-
-                    val editor = preferences.edit()
-                    editor.putString("user_email", email)
-                    editor.putString("user_pw", password)
-                    editor.putString("user_name", user)
-                    editor.apply()
-
                     navigateToMainActivity()
                 }
                 .addOnFailureListener {

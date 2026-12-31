@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,18 +49,28 @@ import com.merino.ddfilms.api.TMDBClient
 import com.merino.ddfilms.api.TMDBService
 import com.merino.ddfilms.configuration.ApiKeyManager
 import com.merino.ddfilms.model.Movie
+import com.merino.ddfilms.model.MovieDetails
 import com.merino.ddfilms.model.SearchResponse
 import com.merino.ddfilms.ui.MovieDetailActivity
+import com.merino.ddfilms.ui.components.DateEditMode
+import com.merino.ddfilms.ui.components.EditAddedDateBottomSheet
 import com.merino.ddfilms.ui.components.MoviePosterCard
 import com.merino.ddfilms.ui.theme.CinematicTheme
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.platform.LocalContext
+import com.merino.ddfilms.utils.AnalyticsHelper
+import com.merino.ddfilms.utils.ExistingDateOption
+import com.merino.ddfilms.utils.LanguageManager
+import com.merino.ddfilms.utils.MovieDateUtils
+import com.merino.ddfilms.utils.StringUtils
 import com.merino.ddfilms.utils.Utils.showMessage
 import retrofit2.Call
 import retrofit2.Callback
 import retrofit2.Response
 
-data class GenreItem(val id: Int?, val name: String)
+data class GenreItem(val id: Int?, val nameRes: Int)
 
-data class SortOption(val key: String, val label: String)
+data class SortOption(val key: String, val labelRes: Int)
 
 class SearchFragment : Fragment() {
 
@@ -83,25 +94,28 @@ class SearchFragment : Fragment() {
     private var collection: String? = null
     private var documentID: String? = null
     private var listName: String? = null
+    private val selectedAddedDateState = mutableStateOf(MovieDateUtils.todayFormatted())
+    private val existingListDatesState = mutableStateOf<List<ExistingDateOption>>(emptyList())
+    private val isDateSheetOpenState = mutableStateOf(false)
 
     private val genresList = listOf(
-        GenreItem(null, "Todas"),
-        GenreItem(28, "Acción"),
-        GenreItem(35, "Comedia"),
-        GenreItem(18, "Drama"),
-        GenreItem(878, "Sci-Fi"),
-        GenreItem(27, "Terror"),
-        GenreItem(16, "Animación"),
-        GenreItem(53, "Thriller"),
-        GenreItem(12, "Aventura"),
-        GenreItem(10749, "Romance"),
-        GenreItem(99, "Documental")
+        GenreItem(null, R.string.genre_all),
+        GenreItem(28, R.string.genre_action),
+        GenreItem(35, R.string.genre_comedy),
+        GenreItem(18, R.string.genre_drama),
+        GenreItem(878, R.string.genre_scifi),
+        GenreItem(27, R.string.genre_horror),
+        GenreItem(16, R.string.genre_animation),
+        GenreItem(53, R.string.genre_thriller),
+        GenreItem(12, R.string.genre_adventure),
+        GenreItem(10749, R.string.genre_romance),
+        GenreItem(99, R.string.genre_documentary)
     )
 
     private val sortOptions = listOf(
-        SortOption("popularity.desc", "Más Populares"),
-        SortOption("vote_average.desc", "Mejor Valoradas"),
-        SortOption("primary_release_date.desc", "Más Recientes")
+        SortOption("popularity.desc", R.string.sort_popularity_desc),
+        SortOption("vote_average.desc", R.string.sort_vote_average_desc),
+        SortOption("primary_release_date.desc", R.string.sort_primary_release_date_desc)
     )
 
     private val yearOptions = listOf<Int?>(null, 2026, 2025, 2024, 2023, 2020, 2010)
@@ -110,13 +124,9 @@ class SearchFragment : Fragment() {
 
     private lateinit var voiceSearchLauncher: ActivityResultLauncher<Intent>
 
-    companion object {
-        private val API_KEY = ApiKeyManager.getInstance().apiKey ?: ""
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        tmdbService = TMDBClient.getClient(API_KEY).create(TMDBService::class.java)
+        tmdbService = TMDBClient.getClient(ApiKeyManager.getInstance().apiKey ?: "").create(TMDBService::class.java)
 
         voiceSearchLauncher = registerForActivityResult(
             ActivityResultContracts.StartActivityForResult()
@@ -139,6 +149,11 @@ class SearchFragment : Fragment() {
             if (moviesID != null && collection != null && documentID != null && listName != null) {
                 isAddMode = true
                 moviesIdListState.value = moviesID.toList()
+            }
+            val initialAddedDate = args.getString("initialAddedDate")
+            if (!initialAddedDate.isNullOrBlank()) {
+                selectedAddedDateState.value = MovieDateUtils.normalizeDateString(initialAddedDate)
+                    ?: MovieDateUtils.todayFormatted()
             }
         }
     }
@@ -186,27 +201,58 @@ class SearchFragment : Fragment() {
                         moviesList = moviesListState.value,
                         isLoading = isLoadingState.value,
                         isAddMode = isAddMode,
+                        isMovieListCollection = (collection == StringUtils.MOVIE_LIST),
+                        selectedAddedDate = selectedAddedDateState.value,
+                        existingListDates = existingListDatesState.value,
+                        isDateSheetOpen = isDateSheetOpenState.value,
+                        onOpenDateSheet = { isDateSheetOpenState.value = true },
+                        onDismissDateSheet = { isDateSheetOpenState.value = false },
+                        onConfirmAddedDate = { newDate ->
+                            selectedAddedDateState.value = newDate
+                            isDateSheetOpenState.value = false
+                        },
                         addedMoviesIds = moviesIdListState.value,
                         onAddClick = { movie -> addMovie(movie) },
                         onRemoveClick = { movie -> deleteMovie(movie) },
                         onMovieClick = { movie, view ->
-                            if (!isAddMode) {
-                                val intent = Intent(requireContext(), MovieDetailActivity::class.java).apply {
-                                    putExtra("movie", movie)
-                                }
-                                if (view != null) {
-                                    val options = ActivityOptionsCompat.makeSceneTransitionAnimation(
-                                        requireActivity(),
-                                        view,
-                                        "moviePosterTransition"
-                                    )
-                                    ActivityCompat.startActivity(requireContext(), intent, options.toBundle())
-                                } else {
-                                    startActivity(intent)
-                                }
+                            val currentContext = context ?: return@SearchScreen
+                            val currentActivity = activity
+                            val tName = view?.transitionName ?: if (movie.id != 0) "moviePoster_${movie.id}" else "moviePosterTransition"
+                            val intent = Intent(currentContext, MovieDetailActivity::class.java).apply {
+                                putExtra("movie", movie)
+                                putExtra("transition_name", tName)
+                            }
+                            if (view != null && currentActivity != null) {
+                                val options = ActivityOptionsCompat.makeSceneTransitionAnimation(
+                                    currentActivity,
+                                    view,
+                                    tName
+                                )
+                                ActivityCompat.startActivity(currentContext, intent, options.toBundle())
+                            } else {
+                                currentContext.startActivity(intent)
                             }
                         }
                     )
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (isAddMode) {
+            val col = collection ?: return
+            val doc = documentID ?: return
+            firebaseManager.getMoviesFromList(doc, col) { movies, _ ->
+                if (movies != null) {
+                    val newIds = movies.map { it.id }
+                    if (moviesIdListState.value != newIds) {
+                        moviesIdListState.value = newIds
+                    }
+                    if (col == StringUtils.MOVIE_LIST) {
+                        existingListDatesState.value = MovieDateUtils.extractExistingDatesDesc(movies)
+                    }
                 }
             }
         }
@@ -216,12 +262,12 @@ class SearchFragment : Fragment() {
         try {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, getString(R.string.tmdb_api_language))
-                putExtra(RecognizerIntent.EXTRA_PROMPT, "Habla para buscar películas...")
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, LanguageManager.getTmdbLanguage(requireContext()))
+                putExtra(RecognizerIntent.EXTRA_PROMPT, getString(R.string.voice_search_prompt))
             }
             voiceSearchLauncher.launch(intent)
         } catch (e: Exception) {
-            showMessage(context, "El servicio de voz no está disponible")
+            showMessage(context, getString(R.string.voice_search_unavailable))
         }
     }
 
@@ -241,55 +287,72 @@ class SearchFragment : Fragment() {
 
         isLoadingState.value = true
 
-        if (query.isNotEmpty()) {
-            tmdbService.searchMovies(
-                query = query,
-                includeAdult = false,
-                language = getString(R.string.tmdb_api_language),
-                page = 1
-            ).enqueue(object : Callback<SearchResponse> {
-                override fun onResponse(call: Call<SearchResponse>, response: Response<SearchResponse>) {
-                    isLoadingState.value = false
-                    if (response.isSuccessful && response.body() != null) {
-                        var results = response.body()!!.results ?: emptyList()
-                        if (rating != null) {
-                            results = results.filter { it.voteAverage >= rating }
+        ApiKeyManager.getInstance().fetchApiKey { apiKey, error ->
+            if (!isAdded) return@fetchApiKey
+            if (error != null || apiKey.isNullOrBlank()) {
+                isLoadingState.value = false
+                showMessage(context, getString(R.string.error_getting_api_key, error?.message ?: ""))
+                return@fetchApiKey
+            }
+
+            val service = TMDBClient.getClient(apiKey).create(TMDBService::class.java)
+            tmdbService = service
+            val tmdbLang = LanguageManager.getTmdbLanguage(requireContext())
+            if (query.isNotEmpty()) {
+                service.searchMovies(
+                    query = query,
+                    includeAdult = false,
+                    language = tmdbLang,
+                    page = 1
+                ).enqueue(object : Callback<SearchResponse> {
+                    override fun onResponse(call: Call<SearchResponse>, response: Response<SearchResponse>) {
+                        if (!isAdded) return
+                        isLoadingState.value = false
+                        if (response.isSuccessful && response.body() != null) {
+                            var results = response.body()!!.results ?: emptyList()
+                            if (rating != null) {
+                                results = results.filter { it.voteAverage >= rating }
+                            }
+                            AnalyticsHelper.logSearchPerformed(context, query.length, results.size)
+                            moviesListState.value = results
+                        } else {
+                            showMessage(context, getString(R.string.error_searching))
                         }
-                        moviesListState.value = results
-                    } else {
-                        showMessage(context, getString(R.string.error_searching))
                     }
-                }
 
-                override fun onFailure(call: Call<SearchResponse>, t: Throwable) {
-                    isLoadingState.value = false
-                    showMessage(context, getString(R.string.error_connection, t.message))
-                }
-            })
-        } else {
-            tmdbService.discoverMovies(
-                apiKey = API_KEY,
-                language = getString(R.string.tmdb_api_language),
-                sortBy = sortBy,
-                withGenres = genreId?.toString(),
-                primaryReleaseYear = year,
-                voteAverageGte = rating,
-                page = 1
-            ).enqueue(object : Callback<SearchResponse> {
-                override fun onResponse(call: Call<SearchResponse>, response: Response<SearchResponse>) {
-                    isLoadingState.value = false
-                    if (response.isSuccessful && response.body() != null) {
-                        moviesListState.value = response.body()!!.results ?: emptyList()
-                    } else {
-                        showMessage(context, getString(R.string.error_searching))
+                    override fun onFailure(call: Call<SearchResponse>, t: Throwable) {
+                        if (!isAdded) return
+                        isLoadingState.value = false
+                        showMessage(context, getString(R.string.error_connection, t.message))
                     }
-                }
+                })
+            } else {
+                service.discoverMovies(
+                    apiKey = apiKey,
+                    language = tmdbLang,
+                    sortBy = sortBy,
+                    withGenres = genreId?.toString(),
+                    primaryReleaseYear = year,
+                    voteAverageGte = rating,
+                    page = 1
+                ).enqueue(object : Callback<SearchResponse> {
+                    override fun onResponse(call: Call<SearchResponse>, response: Response<SearchResponse>) {
+                        if (!isAdded) return
+                        isLoadingState.value = false
+                        if (response.isSuccessful && response.body() != null) {
+                            moviesListState.value = response.body()!!.results ?: emptyList()
+                        } else {
+                            showMessage(context, getString(R.string.error_searching))
+                        }
+                    }
 
-                override fun onFailure(call: Call<SearchResponse>, t: Throwable) {
-                    isLoadingState.value = false
-                    showMessage(context, getString(R.string.error_connection, t.message))
-                }
-            })
+                    override fun onFailure(call: Call<SearchResponse>, t: Throwable) {
+                        if (!isAdded) return
+                        isLoadingState.value = false
+                        showMessage(context, getString(R.string.error_connection, t.message))
+                    }
+                })
+            }
         }
     }
 
@@ -298,14 +361,81 @@ class SearchFragment : Fragment() {
         val doc = documentID ?: return
         val name = listName ?: return
 
-        firebaseManager.addMovieToList(col, doc, movie) { result, error ->
+        val lang = LanguageManager.getTmdbLanguage(requireContext())
+        if (lang.startsWith("es")) {
+            movie.titleEs = movie.title
+            movie.overviewEs = movie.overview
+        } else {
+            movie.titleEn = movie.title
+            movie.overviewEn = movie.overview
+        }
+
+        val altLang = if (lang.startsWith("es")) "en-US" else "es-ES"
+        val needsAlt = if (lang.startsWith("es")) movie.titleEn.isNullOrBlank() else movie.titleEs.isNullOrBlank()
+
+        if (movie.id != 0 && needsAlt) {
+            ApiKeyManager.getInstance().fetchApiKey { apiKey, _ ->
+                if (!isAdded) return@fetchApiKey
+                if (apiKey.isNullOrBlank()) {
+                    saveMovieToList(col, doc, movie, name)
+                    return@fetchApiKey
+                }
+                val service = TMDBClient.getClient(apiKey).create(TMDBService::class.java)
+                tmdbService = service
+                service.getMovieDetails(movie.id, apiKey, altLang).enqueue(object : Callback<MovieDetails> {
+                    override fun onResponse(call: Call<MovieDetails>, response: Response<MovieDetails>) {
+                        if (!isAdded) return
+                        if (response.isSuccessful && response.body() != null) {
+                            val body = response.body()!!
+                            val altTitle = body.title?.takeIf { it.isNotBlank() }
+                            val altOverview = body.overview?.takeIf { it.isNotBlank() }
+                            if (altLang.startsWith("es")) {
+                                if (altTitle != null) movie.titleEs = altTitle
+                                if (altOverview != null) movie.overviewEs = altOverview
+                            } else {
+                                if (altTitle != null) movie.titleEn = altTitle
+                                if (altOverview != null) movie.overviewEn = altOverview
+                            }
+                            if (movie.overview.isNullOrBlank()) {
+                                movie.overview = movie.overviewEs ?: movie.overviewEn
+                            }
+                        }
+                        saveMovieToList(col, doc, movie, name)
+                    }
+
+                    override fun onFailure(call: Call<MovieDetails>, t: Throwable) {
+                        if (!isAdded) return
+                        saveMovieToList(col, doc, movie, name)
+                    }
+                })
+            }
+        } else {
+            saveMovieToList(col, doc, movie, name)
+        }
+    }
+
+    private fun saveMovieToList(col: String, doc: String, movie: Movie, name: String) {
+        val addedDate = if (col == StringUtils.MOVIE_LIST) selectedAddedDateState.value else null
+        firebaseManager.addMovieToList(col, doc, movie, addedDate) { result, error ->
             if (error != null) {
                 showMessage(context, error.message)
             } else if (result != null) {
+                AnalyticsHelper.logMovieAddedForCollection(context, col)
                 showMessage(context, getString(R.string.added_to_list_message, name))
                 val currentList = moviesIdListState.value.toMutableList()
                 currentList.add(movie.id)
                 moviesIdListState.value = currentList
+                if (col == StringUtils.MOVIE_LIST && addedDate != null) {
+                    val updatedDates = existingListDatesState.value.toMutableList()
+                    val idx = updatedDates.indexOfFirst { it.date == addedDate }
+                    if (idx >= 0) {
+                        updatedDates[idx] = updatedDates[idx].copy(movieCount = updatedDates[idx].movieCount + 1)
+                    } else {
+                        updatedDates.add(ExistingDateOption(date = addedDate, movieCount = 1))
+                        updatedDates.sortByDescending { MovieDateUtils.parseLocalDateOrNull(it.date) }
+                    }
+                    existingListDatesState.value = updatedDates
+                }
             }
         }
     }
@@ -354,6 +484,13 @@ fun SearchScreen(
     moviesList: List<Movie>,
     isLoading: Boolean,
     isAddMode: Boolean,
+    isMovieListCollection: Boolean = false,
+    selectedAddedDate: String = MovieDateUtils.todayFormatted(),
+    existingListDates: List<ExistingDateOption> = emptyList(),
+    isDateSheetOpen: Boolean = false,
+    onOpenDateSheet: () -> Unit = {},
+    onDismissDateSheet: () -> Unit = {},
+    onConfirmAddedDate: (String) -> Unit = {},
     addedMoviesIds: List<Int>,
     onAddClick: (Movie) -> Unit,
     onRemoveClick: (Movie) -> Unit,
@@ -394,11 +531,81 @@ fun SearchScreen(
                 onGenreSelected = onGenreSelected
             )
 
+            // Adding Date Selector Bar (only when adding to a custom movie list)
+            if (isAddMode && isMovieListCollection) {
+                val dateText = if (MovieDateUtils.isToday(selectedAddedDate)) {
+                    stringResource(R.string.adding_with_date_today, selectedAddedDate)
+                } else {
+                    selectedAddedDate
+                }
+                Surface(
+                    onClick = onOpenDateSheet,
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_calendar_today),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.adding_with_date_label, dateText),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_edit_calendar),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = stringResource(R.string.change_date_action),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Active Filters Summary Bar
             AnimatedVisibility(visible = hasActiveFilters) {
+                val selectedGenre = genres.find { it.id == selectedGenreId }
+                val selectedGenreName = selectedGenre?.let { stringResource(it.nameRes) }
+                val selectedSort = sortOptions.find { it.key == selectedSortBy }
+                val selectedSortLabel = selectedSort?.let { stringResource(it.labelRes) }
+
                 ActiveFiltersSummary(
-                    selectedGenreName = genres.find { it.id == selectedGenreId }?.name,
-                    selectedSortLabel = sortOptions.find { it.key == selectedSortBy }?.label,
+                    selectedGenreName = selectedGenreName,
+                    selectedSortLabel = selectedSortLabel,
+                    selectedGenreId = selectedGenreId,
+                    selectedSortBy = selectedSortBy,
                     selectedYear = selectedYear,
                     minRating = minRating,
                     onResetFilters = onResetFilters
@@ -408,7 +615,7 @@ fun SearchScreen(
             // Results count or status
             if (!isLoading && moviesList.isNotEmpty()) {
                 Text(
-                    text = "${moviesList.size} películas encontradas",
+                    text = stringResource(R.string.movies_found_count, moviesList.size),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
@@ -433,7 +640,7 @@ fun SearchScreen(
                             )
                             Spacer(modifier = Modifier.height(12.dp))
                             Text(
-                                text = "Buscando las mejores películas...",
+                                text = stringResource(R.string.searching_movies),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f)
                             )
@@ -458,14 +665,14 @@ fun SearchScreen(
                             )
                             Spacer(modifier = Modifier.height(16.dp))
                             Text(
-                                text = "Sin resultados cinematográficos",
+                                text = stringResource(R.string.no_cinematic_results),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = if (hasActiveFilters) "Prueba a cambiar o reiniciar los filtros aplicados." else "Prueba a escribir otra búsqueda.",
+                                text = if (hasActiveFilters) stringResource(R.string.filter_empty_hint_active) else stringResource(R.string.filter_empty_hint_query),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
                                 textAlign = TextAlign.Center
@@ -476,7 +683,7 @@ fun SearchScreen(
                                     onClick = onResetFilters,
                                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                                 ) {
-                                    Text("Limpiar Filtros", color = MaterialTheme.colorScheme.onPrimary)
+                                    Text(stringResource(R.string.clear_filters), color = MaterialTheme.colorScheme.onPrimary)
                                 }
                             }
                         }
@@ -520,6 +727,16 @@ fun SearchScreen(
                 onResetFilters = onResetFilters
             )
         }
+
+        // Preselect Added Date Bottom Sheet
+        if (isDateSheetOpen) {
+            EditAddedDateBottomSheet(
+                mode = DateEditMode.PreselectForAdd(selectedAddedDate),
+                existingDates = existingListDates,
+                onDismiss = onDismissDateSheet,
+                onConfirmDate = onConfirmAddedDate
+            )
+        }
     }
 }
 
@@ -540,7 +757,7 @@ fun SearchHeader(
         OutlinedTextField(
             value = searchQuery,
             onValueChange = onSearchQueryChange,
-            placeholder = { Text("Buscar películas...", color = Color.Gray) },
+            placeholder = { Text(stringResource(R.string.search_movies_hint), color = Color.Gray) },
             singleLine = true,
             leadingIcon = {
                 Icon(
@@ -555,7 +772,7 @@ fun SearchHeader(
                         IconButton(onClick = { onSearchQueryChange("") }) {
                             Icon(
                                 imageVector = Icons.Default.Close,
-                                contentDescription = "Limpiar texto",
+                                contentDescription = stringResource(R.string.clear_text),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -563,7 +780,7 @@ fun SearchHeader(
                     IconButton(onClick = onVoiceSearchClick) {
                         Icon(
                             painter = painterResource(id = R.drawable.ic_mic),
-                            contentDescription = "Búsqueda por Voz",
+                            contentDescription = stringResource(R.string.voice_search_desc),
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(22.dp)
                         )
@@ -601,7 +818,7 @@ fun SearchHeader(
             ) {
                 Icon(
                     painter = painterResource(id = R.drawable.ic_filter_list),
-                    contentDescription = "Filtros",
+                    contentDescription = stringResource(R.string.filters_desc),
                     tint = if (hasActiveFilters) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(22.dp)
                 )
@@ -656,7 +873,7 @@ fun GenreChipRow(
                     .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
                 Text(
-                    text = genre.name,
+                    text = stringResource(genre.nameRes),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                     color = textColor
@@ -670,6 +887,8 @@ fun GenreChipRow(
 fun ActiveFiltersSummary(
     selectedGenreName: String?,
     selectedSortLabel: String?,
+    selectedGenreId: Int?,
+    selectedSortBy: String,
     selectedYear: Int?,
     minRating: Float?,
     onResetFilters: () -> Unit
@@ -681,7 +900,7 @@ fun ActiveFiltersSummary(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = "Filtros:",
+            text = stringResource(R.string.filter_summary_label),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.padding(end = 6.dp)
@@ -690,21 +909,21 @@ fun ActiveFiltersSummary(
             modifier = Modifier.weight(1f),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (selectedGenreName != null && selectedGenreName != "Todas") {
-                item { ActiveBadge("Género: $selectedGenreName") }
+            if (selectedGenreId != null && selectedGenreName != null) {
+                item { ActiveBadge(stringResource(R.string.filter_badge_genre, selectedGenreName)) }
             }
-            if (selectedSortLabel != null && selectedSortLabel != "Más Populares") {
-                item { ActiveBadge("Orden: $selectedSortLabel") }
+            if (selectedSortBy != "popularity.desc" && selectedSortLabel != null) {
+                item { ActiveBadge(stringResource(R.string.filter_badge_order, selectedSortLabel)) }
             }
             if (selectedYear != null) {
-                item { ActiveBadge("Año: $selectedYear") }
+                item { ActiveBadge(stringResource(R.string.filter_badge_year, selectedYear.toString())) }
             }
             if (minRating != null) {
-                item { ActiveBadge("Nota: $minRating+") }
+                item { ActiveBadge(stringResource(R.string.filter_badge_rating, minRating.toString())) }
             }
         }
         Text(
-            text = "Borrar",
+            text = stringResource(R.string.clear),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.primary,
             fontWeight = FontWeight.Bold,
@@ -784,8 +1003,9 @@ fun MovieGridItem(
             }
 
             Spacer(modifier = Modifier.height(4.dp))
+            val currentLanguage = LanguageManager.getLanguage(LocalContext.current)
             Text(
-                text = movie.title ?: "",
+                text = movie.getDisplayTitle(currentLanguage),
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onBackground,
@@ -862,13 +1082,13 @@ fun FilterBottomSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Filtros y Ordenación",
+                    text = stringResource(R.string.filters_and_sorting),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 TextButton(onClick = onResetFilters) {
-                    Text("Restablecer", color = MaterialTheme.colorScheme.primary)
+                    Text(stringResource(R.string.reset), color = MaterialTheme.colorScheme.primary)
                 }
             }
 
@@ -879,7 +1099,7 @@ fun FilterBottomSheet(
 
             // 1. Sort Section
             Text(
-                text = "Ordenar por",
+                text = stringResource(R.string.order_by),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface
@@ -894,7 +1114,7 @@ fun FilterBottomSheet(
                     FilterChip(
                         selected = isSelected,
                         onClick = { onSortBySelected(option.key) },
-                        label = { Text(option.label) },
+                        label = { Text(stringResource(option.labelRes)) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primary,
                             selectedLabelColor = MaterialTheme.colorScheme.onPrimary
@@ -907,7 +1127,7 @@ fun FilterBottomSheet(
 
             // 2. Release Year Section
             Text(
-                text = "Año de Estreno",
+                text = stringResource(R.string.release_year),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface
@@ -915,7 +1135,7 @@ fun FilterBottomSheet(
             Spacer(modifier = Modifier.height(8.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(yearOptions) { year ->
-                    val label = year?.toString() ?: "Todos"
+                    val label = year?.toString() ?: stringResource(R.string.year_all)
                     val isSelected = selectedYear == year
                     FilterChip(
                         selected = isSelected,
@@ -933,7 +1153,7 @@ fun FilterBottomSheet(
 
             // 3. Minimum Rating Section
             Text(
-                text = "Puntuación Mínima",
+                text = stringResource(R.string.min_rating),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface
@@ -941,7 +1161,7 @@ fun FilterBottomSheet(
             Spacer(modifier = Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ratingOptions.forEach { rating ->
-                    val label = if (rating != null) "⭐ $rating+" else "Todas"
+                    val label = if (rating != null) "⭐ $rating+" else stringResource(R.string.rating_all)
                     val isSelected = minRating == rating
                     FilterChip(
                         selected = isSelected,
@@ -966,7 +1186,7 @@ fun FilterBottomSheet(
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
             ) {
                 Text(
-                    text = "Aplicar Filtros",
+                    text = stringResource(R.string.apply_filters),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onPrimary
                 )

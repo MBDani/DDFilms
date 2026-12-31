@@ -275,9 +275,10 @@ class MovieAdapter : RecyclerView.Adapter<MovieAdapter.MovieViewHolder>() {
                 .placeholder(R.drawable.placeholder_poster)
                 .error(R.drawable.placeholder_poster)
                 .into(posterImageView)
-            titleTextView.text = movie.title
+            val lang = com.merino.ddfilms.utils.LanguageManager.getLanguage(itemView.context)
+            titleTextView.text = movie.getDisplayTitle(lang)
             yearTextView.text = "(${movie.releaseDate})"
-            overviewTextView.text = movie.overview
+            overviewTextView.text = movie.getDisplayOverview(lang)
             voteAverageTextView.text = String.format("%.1f", movie.voteAverage)
 
             val shouldShowSpinner = !isAddMode && !movie.addedBy.isNullOrEmpty()
@@ -287,19 +288,20 @@ class MovieAdapter : RecyclerView.Adapter<MovieAdapter.MovieViewHolder>() {
 
                 val options = ArrayList<String>()
 
+                val commonLabel = itemView.context.getString(R.string.common_user)
                 if (usersList.isNotEmpty()) {
                     for (user in usersList) {
                         if (!options.contains(user)) {
                             options.add(user)
                         }
                     }
-                    options.add("Común")
+                    options.add(commonLabel)
                 } else {
                     val movieAddedBy = movie.addedBy
                     if (!movieAddedBy.isNullOrEmpty()) {
                         options.add(movieAddedBy)
                     }
-                    options.add("Común")
+                    options.add(commonLabel)
                 }
 
                 spinnerAdapter.clear()

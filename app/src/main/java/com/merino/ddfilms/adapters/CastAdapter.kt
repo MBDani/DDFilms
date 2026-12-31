@@ -11,7 +11,8 @@ import com.merino.ddfilms.R
 import com.merino.ddfilms.model.Credits
 
 class CastAdapter(
-    var castList: List<Credits.Cast>?
+    var castList: List<Credits.Cast>?,
+    private val onActorClick: ((Credits.Cast) -> Unit)? = null
 ) : RecyclerView.Adapter<CastAdapter.CastViewHolder>() {
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CastViewHolder {
@@ -34,6 +35,10 @@ class CastAdapter(
                 .into(holder.personImage)
         } else {
             holder.personImage.setImageResource(R.drawable.ic_profile)
+        }
+
+        holder.itemView.setOnClickListener {
+            onActorClick?.invoke(cast)
         }
     }
 

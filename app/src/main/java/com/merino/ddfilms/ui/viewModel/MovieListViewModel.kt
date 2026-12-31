@@ -30,7 +30,13 @@ class MovieListViewModel : ViewModel() {
         firebaseManager.createNewMovieList(listName, userID, callback)
     }
 
-    fun addMovieToList(collection: String, listID: String, movie: Movie, callback: TaskCompletionCallback<String>) {
-        firebaseManager.addMovieToList(collection, listID, movie, callback)
+    fun addMovieToList(
+        collection: String,
+        listID: String,
+        movie: Movie,
+        addedDate: String? = null,
+        callback: TaskCompletionCallback<String>
+    ) {
+        firebaseManager.addMovieToList(collection, listID, movie, addedDate, callback)
     }
 }

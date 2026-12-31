@@ -22,6 +22,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.merino.ddfilms.R
 import com.merino.ddfilms.api.FirebaseManager
+import com.merino.ddfilms.notifications.NotificationHelper
 import com.merino.ddfilms.ui.components.Fab.ActivityFabController
 import com.merino.ddfilms.ui.components.Fab.FabHost
 import com.merino.ddfilms.ui.components.Fab.ShowsFab
@@ -40,6 +41,8 @@ class MainActivity : AppCompatActivity(), ActivityFabController {
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
             if (isGranted) {
                 Log.d("MainActivity", "Notification permission granted")
+                NotificationHelper.subscribeToGeneralTopics()
+                NotificationHelper.syncFcmTokenToFirestore()
             } else {
                 Log.d("MainActivity", "Notification permission denied")
                 getSharedPreferences("Preferences", MODE_PRIVATE).edit()
@@ -52,9 +55,26 @@ class MainActivity : AppCompatActivity(), ActivityFabController {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        NotificationHelper.createNotificationChannel(this)
+        NotificationHelper.subscribeToGeneralTopics()
+        NotificationHelper.syncFcmTokenToFirestore()
+
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
         supportActionBar?.title = getString(R.string.app_name)
+
+        setExitSharedElementCallback(object : androidx.core.app.SharedElementCallback() {
+            override fun onSharedElementEnd(
+                sharedElementNames: MutableList<String>?,
+                sharedElements: MutableList<View>?,
+                sharedElementSnapshots: MutableList<View>?
+            ) {
+                sharedElements?.forEach { view ->
+                    view.visibility = View.VISIBLE
+                    view.alpha = 1f
+                }
+            }
+        })
 
         bottomNavigation = findViewById(R.id.bottom_navigation)
         bottomNavigation.setOnItemSelectedListener { item ->

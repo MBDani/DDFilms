@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,6 +49,8 @@ import com.merino.ddfilms.ui.MovieDetailActivity
 import com.merino.ddfilms.ui.components.MoviePosterCard
 import com.merino.ddfilms.ui.components.ShimmerBrush
 import com.merino.ddfilms.ui.theme.CinematicTheme
+import androidx.compose.ui.platform.LocalContext
+import com.merino.ddfilms.utils.LanguageManager
 import com.merino.ddfilms.utils.Utils.showMessage
 import retrofit2.Call
 import retrofit2.Callback
@@ -59,13 +62,9 @@ class PopularFragment : Fragment() {
     private val popularMoviesState = mutableStateOf<List<Movie>>(emptyList())
     private val isLoadingState = mutableStateOf(true)
 
-    companion object {
-        private val API_KEY = ApiKeyManager.getInstance().apiKey ?: ""
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        tmdbService = TMDBClient.getClient(API_KEY).create(TMDBService::class.java)
+        tmdbService = TMDBClient.getClient(ApiKeyManager.getInstance().apiKey ?: "").create(TMDBService::class.java)
     }
 
     override fun onCreateView(
@@ -82,14 +81,16 @@ class PopularFragment : Fragment() {
                         popularMovies = popularMoviesState.value,
                         isLoading = isLoadingState.value,
                         onMovieClick = { movie, view, transitionName ->
+                            val tName = view?.transitionName ?: transitionName
                             val intent = Intent(requireContext(), MovieDetailActivity::class.java).apply {
                                 putExtra("movie", movie)
+                                putExtra("transition_name", tName)
                             }
                             if (view != null) {
                                 val options = ActivityOptionsCompat.makeSceneTransitionAnimation(
                                     requireActivity(),
                                     view,
-                                    transitionName
+                                    tName
                                 )
                                 ActivityCompat.startActivity(requireContext(), intent, options.toBundle())
                             } else {
@@ -104,21 +105,33 @@ class PopularFragment : Fragment() {
 
     private fun loadData() {
         isLoadingState.value = true
-        tmdbService.getPopularMovies(API_KEY, getString(R.string.tmdb_api_language)).enqueue(object : Callback<SearchResponse> {
-            override fun onResponse(call: Call<SearchResponse>, response: Response<SearchResponse>) {
+        ApiKeyManager.getInstance().fetchApiKey { apiKey, error ->
+            if (!isAdded) return@fetchApiKey
+            if (error != null || apiKey.isNullOrBlank()) {
                 isLoadingState.value = false
-                if (response.isSuccessful && response.body() != null) {
-                    popularMoviesState.value = response.body()!!.results ?: emptyList()
-                } else {
-                    showMessage(context, getString(R.string.error_loading_popular))
+                showMessage(context, getString(R.string.error_getting_api_key, error?.message ?: ""))
+                return@fetchApiKey
+            }
+            val service = TMDBClient.getClient(apiKey).create(TMDBService::class.java)
+            tmdbService = service
+            service.getPopularMovies(apiKey, LanguageManager.getTmdbLanguage(requireContext())).enqueue(object : Callback<SearchResponse> {
+                override fun onResponse(call: Call<SearchResponse>, response: Response<SearchResponse>) {
+                    if (!isAdded) return
+                    isLoadingState.value = false
+                    if (response.isSuccessful && response.body() != null) {
+                        popularMoviesState.value = response.body()!!.results ?: emptyList()
+                    } else {
+                        showMessage(context, getString(R.string.error_loading_popular))
+                    }
                 }
-            }
 
-            override fun onFailure(call: Call<SearchResponse>, t: Throwable) {
-                isLoadingState.value = false
-                showMessage(context, getString(R.string.error_connection, t.message))
-            }
-        })
+                override fun onFailure(call: Call<SearchResponse>, t: Throwable) {
+                    if (!isAdded) return
+                    isLoadingState.value = false
+                    showMessage(context, getString(R.string.error_connection, t.message))
+                }
+            })
+        }
     }
 }
 
@@ -142,7 +155,7 @@ fun PopularScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "No se encontraron películas populares",
+                    text = stringResource(R.string.no_popular_movies),
                     color = MaterialTheme.colorScheme.onBackground
                 )
             }
@@ -221,8 +234,9 @@ fun PopularScreen(
                                 .align(Alignment.BottomStart)
                                 .padding(16.dp)
                         ) {
+                            val currentLanguage = LanguageManager.getLanguage(LocalContext.current)
                             Text(
-                                text = movie.title ?: "",
+                                text = movie.getDisplayTitle(currentLanguage),
                                 style = MaterialTheme.typography.titleLarge.copy(
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onBackground,
@@ -233,7 +247,7 @@ fun PopularScreen(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = movie.overview ?: "",
+                                text = movie.getDisplayOverview(currentLanguage) ?: "",
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f)
                                 ),
@@ -249,7 +263,7 @@ fun PopularScreen(
             if (rail1Movies.isNotEmpty()) {
                 item {
                     Text(
-                        text = "Tendencias de la Semana",
+                        text = stringResource(R.string.trending_this_week),
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary,
@@ -266,7 +280,10 @@ fun PopularScreen(
                         items(rail1Movies) { movie ->
                             MoviePosterCard(
                                 movie = movie,
-                                onClick = { view -> onMovieClick(movie, view, "moviePosterTransition") },
+                                onClick = { view ->
+                                    val tName = view?.transitionName ?: if (movie.id != 0) "moviePoster_${movie.id}" else "moviePosterTransition"
+                                    onMovieClick(movie, view, tName)
+                                },
                                 modifier = Modifier.width(120.dp)
                             )
                         }
@@ -278,7 +295,7 @@ fun PopularScreen(
             if (rail2Movies.isNotEmpty()) {
                 item {
                     Text(
-                        text = "Favoritas del Público",
+                        text = stringResource(R.string.audience_favorites),
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary,
@@ -295,7 +312,10 @@ fun PopularScreen(
                         items(rail2Movies) { movie ->
                             MoviePosterCard(
                                 movie = movie,
-                                onClick = { view -> onMovieClick(movie, view, "moviePosterTransition") },
+                                onClick = { view ->
+                                    val tName = view?.transitionName ?: if (movie.id != 0) "moviePoster_${movie.id}" else "moviePosterTransition"
+                                    onMovieClick(movie, view, tName)
+                                },
                                 modifier = Modifier.width(120.dp)
                             )
                         }

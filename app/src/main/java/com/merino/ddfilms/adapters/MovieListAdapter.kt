@@ -1,7 +1,6 @@
 package com.merino.ddfilms.adapters
 
 import android.content.Context
-import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -87,7 +86,6 @@ class MovieListAdapter(
         holder.txtMoreMembers.visibility = View.GONE
 
         if (!userIDs.isNullOrEmpty()) {
-            Log.d("MovieListAdapter", "List: ${list.name} has userIDs: $userIDs, denormalized: $denormalizedAvatars")
             for (i in 0 until Math.min(userIDs.size, 4)) {
                 val uid = userIDs[i]
                 var target: ImageView? = null
@@ -107,7 +105,6 @@ class MovieListAdapter(
                     if (avatarCache.containsKey(uid)) {
                         val cachedUrl = avatarCache[uid]
                         val resolvedUrl = resolveAvatarPath(cachedUrl)
-                        Log.d("MovieListAdapter", "Cache hit for uid: $uid, url: $resolvedUrl")
                         if (!resolvedUrl.isNullOrEmpty()) {
                             Glide.with(context)
                                 .load(resolvedUrl)
@@ -128,7 +125,6 @@ class MovieListAdapter(
                         // Load initial/denormalized avatar instantly if present
                         if (!initialUrl.isNullOrEmpty()) {
                             val resolvedInitial = resolveAvatarPath(initialUrl)
-                            Log.d("MovieListAdapter", "Loading denormalized avatar instantly for uid: $uid, url: $resolvedInitial")
                             avatarCache[uid] = initialUrl // Put in cache tentatively
                             Glide.with(context)
                                 .load(resolvedInitial)
@@ -143,17 +139,12 @@ class MovieListAdapter(
                         val finalTarget = target
                         val finalInitialUrl = initialUrl
                         FirebaseManager.getInstance().getUserProfileImageUrl(uid) { avatarUrl, error ->
-                            if (error != null) {
-                                Log.e("MovieListAdapter", "Error fetching avatar for uid: $uid", error)
-                            }
-                            Log.d("MovieListAdapter", "Firestore response for uid: $uid, url: $avatarUrl")
                             if (error == null && avatarUrl != null) {
                                 // If the live URL is different from what we had initially, or if we had nothing, update cache and load
                                 if (avatarUrl != finalInitialUrl) {
                                     avatarCache[uid] = avatarUrl
                                     val resolvedLive = resolveAvatarPath(avatarUrl)
                                     if (uid == finalTarget.getTag(R.id.member_avatar_1)) {
-                                        Log.d("MovieListAdapter", "Loading live updated imageUrl for uid: $uid, url: $resolvedLive")
                                         Glide.with(context)
                                             .load(resolvedLive)
                                             .placeholder(R.drawable.ic_default_profile)

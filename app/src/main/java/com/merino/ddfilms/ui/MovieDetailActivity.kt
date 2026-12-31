@@ -14,6 +14,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,17 +27,24 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.ActivityCompat
+import androidx.core.app.ActivityOptionsCompat
 import androidx.core.content.ContextCompat
 import androidx.core.widget.NestedScrollView
 import coil.compose.AsyncImage
@@ -45,15 +53,23 @@ import com.merino.ddfilms.R
 import com.merino.ddfilms.api.FirebaseManager
 import com.merino.ddfilms.api.TMDBClient
 import com.merino.ddfilms.api.TMDBService
+import com.merino.ddfilms.api.WikidataAwardsClient
 import com.merino.ddfilms.configuration.ApiKeyManager
 import com.merino.ddfilms.model.Credits
 import com.merino.ddfilms.model.Movie
 import com.merino.ddfilms.model.MovieDetails
+import com.merino.ddfilms.model.PlatformAvailability
 import com.merino.ddfilms.model.Review
+import com.merino.ddfilms.model.TargetPlatform
+import com.merino.ddfilms.model.WatchProvidersResponse
 import com.merino.ddfilms.ui.components.CinematicRatingBar
+import com.merino.ddfilms.ui.components.ReportReviewBottomSheet
 import com.merino.ddfilms.ui.fragment.MovieListDialogFragment
 import com.merino.ddfilms.ui.fragment.WriteReviewDialogFragment
 import com.merino.ddfilms.ui.theme.CinematicTheme
+import androidx.compose.ui.platform.LocalContext
+import com.merino.ddfilms.utils.AnalyticsHelper
+import com.merino.ddfilms.utils.LanguageManager
 import com.merino.ddfilms.utils.ReviewUtil
 import com.merino.ddfilms.utils.StringUtils.DIARY_LIST
 import com.merino.ddfilms.utils.StringUtils.WATCH_LIST
@@ -89,16 +105,25 @@ class MovieDetailActivity : AppCompatActivity() {
     private val reviewsListState = mutableStateOf<List<Review>>(emptyList())
     private val isLoadingState = mutableStateOf(true)
     private val isProcessingActionState = mutableStateOf(false)
+    private val reviewToReportState = mutableStateOf<Review?>(null)
+    private val isSubmittingReportState = mutableStateOf(false)
+    private val reportErrorState = mutableStateOf<String?>(null)
+    private val platformsState = mutableStateOf<List<PlatformAvailability>>(
+        TargetPlatform.entries.map { platform ->
+            PlatformAvailability(
+                platform = platform,
+                isAvailable = false,
+                logoUrl = "https://image.tmdb.org/t/p/w154${platform.defaultLogoPath}"
+            )
+        }
+    )
+    private val watchProvidersLinkState = mutableStateOf<String?>(null)
 
     private var transitionStarted = false
     private var hasLoadedData = false
     private var transitionFinished = false
     private var pendingCredits: Credits? = null
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
-
-    companion object {
-        private val API_KEY = ApiKeyManager.getInstance().apiKey ?: ""
-    }
 
     private fun startPostponedTransitionSafely() {
         if (!transitionStarted) {
@@ -116,9 +141,18 @@ class MovieDetailActivity : AppCompatActivity() {
     private fun scheduleDataFetch(movie: Movie) {
         if (hasLoadedData) return
         hasLoadedData = true
-        getMovieDetails(movie.id)
-        getMovieCredits(movie.id)
         initReviews(movie)
+        ApiKeyManager.getInstance().fetchApiKey { apiKey, _ ->
+            if (isDestroyed || isFinishing) return@fetchApiKey
+            if (apiKey.isNullOrBlank()) {
+                isLoadingState.value = false
+                return@fetchApiKey
+            }
+            tmdbService = TMDBClient.getClient(apiKey).create(TMDBService::class.java)
+            getMovieDetails(movie.id, apiKey)
+            getMovieCredits(movie.id, apiKey)
+            getWatchProviders(movie.id, apiKey)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -155,7 +189,34 @@ class MovieDetailActivity : AppCompatActivity() {
             }
         })
 
-        tmdbService = TMDBClient.getClient(API_KEY).create(TMDBService::class.java)
+        setExitSharedElementCallback(object : androidx.core.app.SharedElementCallback() {
+            override fun onMapSharedElements(
+                names: MutableList<String>?,
+                sharedElements: MutableMap<String, View>?
+            ) {
+                sharedElements?.values?.forEach { view ->
+                    view.visibility = View.VISIBLE
+                    view.alpha = 1f
+                    view.invalidate()
+                    (view.parent as? View)?.invalidate()
+                }
+            }
+
+            override fun onSharedElementEnd(
+                sharedElementNames: MutableList<String>?,
+                sharedElements: MutableList<View>?,
+                sharedElementSnapshots: MutableList<View>?
+            ) {
+                sharedElements?.forEach { view ->
+                    view.visibility = View.VISIBLE
+                    view.alpha = 1f
+                    view.invalidate()
+                    (view.parent as? View)?.invalidate()
+                }
+            }
+        })
+
+        tmdbService = TMDBClient.getClient(ApiKeyManager.getInstance().apiKey ?: "").create(TMDBService::class.java)
         reviewUtil = ReviewUtil(this)
 
         currentMovie = intent.getParcelableExtra("movie")
@@ -253,7 +314,12 @@ class MovieDetailActivity : AppCompatActivity() {
             elevation = 16f * density
             val p = (10 * density).toInt()
             setPadding(p, p, p, p)
-            setOnClickListener { supportFinishAfterTransition() }
+            setOnClickListener {
+                if (nestedScrollView.scrollY > 0) {
+                    nestedScrollView.scrollTo(0, 0)
+                }
+                supportFinishAfterTransition()
+            }
 
             val size = (42 * density).toInt()
             val margin = (16 * density).toInt()
@@ -264,6 +330,15 @@ class MovieDetailActivity : AppCompatActivity() {
             }
             layoutParams = params
         }
+
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (nestedScrollView.scrollY > 0) {
+                    nestedScrollView.scrollTo(0, 0)
+                }
+                supportFinishAfterTransition()
+            }
+        })
 
         headerFrameLayout.addView(backdropImageView)
         headerFrameLayout.addView(gradientView)
@@ -283,11 +358,12 @@ class MovieDetailActivity : AppCompatActivity() {
             layoutParams = params
         }
 
+        val targetTransitionName = intent.getStringExtra("transition_name") ?: "moviePosterTransition"
         val posterW = (120 * density).toInt()
         val posterH = (180 * density).toInt()
         posterImageView = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            transitionName = "moviePosterTransition"
+            this.transitionName = targetTransitionName
             elevation = 12f * density
             clipToOutline = true
             outlineProvider = object : android.view.ViewOutlineProvider() {
@@ -312,8 +388,9 @@ class MovieDetailActivity : AppCompatActivity() {
             layoutParams = params
         }
 
+        val currentLanguage = LanguageManager.getLanguage(this)
         titleTextView = TextView(this).apply {
-            text = currentMovie?.title ?: ""
+            text = currentMovie?.getDisplayTitle(currentLanguage) ?: ""
             textSize = 20f
             setTypeface(null, android.graphics.Typeface.BOLD)
             setTextColor(textPrimaryColor)
@@ -390,6 +467,23 @@ class MovieDetailActivity : AppCompatActivity() {
         infoContainer.addView(metaTextView)
         infoContainer.addView(directorTextView)
 
+        val platformsComposeView = ComposeView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (8 * density).toInt()
+            }
+            setContent {
+                CinematicTheme {
+                    StreamingMiniRow(
+                        platforms = platformsState.value
+                    )
+                }
+            }
+        }
+        infoContainer.addView(platformsComposeView)
+
         posterRow.addView(posterImageView)
         posterRow.addView(infoContainer)
 
@@ -428,10 +522,57 @@ class MovieDetailActivity : AppCompatActivity() {
                         onDeleteClick = { review ->
                             reviewUtil.onReviewDeleted(review)
                         },
+                        onReportClick = { review ->
+                            reportErrorState.value = null
+                            reviewToReportState.value = review
+                        },
                         onReviewClick = { review ->
                             reviewUtil.onReviewClicked(review, window.decorView)
+                        },
+                        onActorClick = { actor, sharedView, transitionName ->
+                            if (actor.id > 0) {
+                                val intent = ActorDetailActivity.createIntent(
+                                    context = this@MovieDetailActivity,
+                                    personId = actor.id,
+                                    name = actor.name,
+                                    profilePath = actor.profilePath,
+                                    character = actor.character,
+                                    transitionName = transitionName
+                                )
+                                if (sharedView != null) {
+                                    val options = ActivityOptionsCompat.makeSceneTransitionAnimation(
+                                        this@MovieDetailActivity,
+                                        sharedView,
+                                        transitionName
+                                    )
+                                    ActivityCompat.startActivity(
+                                        this@MovieDetailActivity,
+                                        intent,
+                                        options.toBundle()
+                                    )
+                                } else {
+                                    startActivity(intent)
+                                }
+                            }
                         }
                     )
+
+                    val reviewToReport = reviewToReportState.value
+                    if (reviewToReport != null) {
+                        ReportReviewBottomSheet(
+                            isSubmitting = isSubmittingReportState.value,
+                            errorMessage = reportErrorState.value,
+                            onDismiss = {
+                                if (!isSubmittingReportState.value) {
+                                    reviewToReportState.value = null
+                                    reportErrorState.value = null
+                                }
+                            },
+                            onSubmit = { reason ->
+                                submitReviewReport(reviewToReport, reason)
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -516,11 +657,29 @@ class MovieDetailActivity : AppCompatActivity() {
             reviewsListState.value = reviewUtil.reviewsList.toList()
             checkLoadingState()
         }
+        reviewUtil.setOnReviewsUpdatedListener { updatedList ->
+            reviewsListState.value = updatedList
+        }
         reviewUtil.loadMovieReviews(movie.id)
 
         reviewUtil.reviewAdapter.registerAdapterDataObserver(object : androidx.recyclerview.widget.RecyclerView.AdapterDataObserver() {
             override fun onChanged() {
                 super.onChanged()
+                reviewsListState.value = reviewUtil.reviewsList.toList()
+            }
+
+            override fun onItemRangeChanged(positionStart: Int, itemCount: Int) {
+                super.onItemRangeChanged(positionStart, itemCount)
+                reviewsListState.value = reviewUtil.reviewsList.toList()
+            }
+
+            override fun onItemRangeInserted(positionStart: Int, itemCount: Int) {
+                super.onItemRangeInserted(positionStart, itemCount)
+                reviewsListState.value = reviewUtil.reviewsList.toList()
+            }
+
+            override fun onItemRangeRemoved(positionStart: Int, itemCount: Int) {
+                super.onItemRangeRemoved(positionStart, itemCount)
                 reviewsListState.value = reviewUtil.reviewsList.toList()
             }
         })
@@ -532,17 +691,56 @@ class MovieDetailActivity : AppCompatActivity() {
         }
     }
 
-    private fun getMovieDetails(id: Int) {
-        tmdbService.getMovieDetails(id, API_KEY, getString(R.string.tmdb_api_language)).enqueue(object : Callback<MovieDetails> {
+    private fun getMovieDetails(id: Int, apiKey: String) {
+        val curTmdbLang = LanguageManager.getTmdbLanguage(this)
+        tmdbService.getMovieDetails(id, apiKey, curTmdbLang).enqueue(object : Callback<MovieDetails> {
             override fun onResponse(call: Call<MovieDetails>, response: Response<MovieDetails>) {
                 if (response.isSuccessful && response.body() != null) {
                     val details = response.body()!!
                     detailsState.value = details
+                    val fetchedTitle = details.title?.takeIf { it.isNotBlank() }
+                    val fetchedOverview = details.overview?.takeIf { it.isNotBlank() }
+
                     movieState.value?.apply {
-                        title = details.title
-                        overview = details.overview
+                        if (fetchedTitle != null) title = fetchedTitle
+                        if (fetchedOverview != null) overview = fetchedOverview
                         releaseDate = details.releaseDate
                         backdropPath = details.backdropPath
+                        if (curTmdbLang.startsWith("es")) {
+                            if (fetchedTitle != null) titleEs = fetchedTitle
+                            if (fetchedOverview != null) overviewEs = fetchedOverview
+                        } else {
+                            if (fetchedTitle != null) titleEn = fetchedTitle
+                            if (fetchedOverview != null) overviewEn = fetchedOverview
+                        }
+                    }
+                    val altLang = if (curTmdbLang.startsWith("es")) "en-US" else "es-ES"
+                    val needsAlt = if (curTmdbLang.startsWith("es")) {
+                        movieState.value?.titleEn.isNullOrBlank() || movieState.value?.overviewEn.isNullOrBlank()
+                    } else {
+                        movieState.value?.titleEs.isNullOrBlank() || movieState.value?.overviewEs.isNullOrBlank()
+                    }
+                    if (needsAlt) {
+                        tmdbService.getMovieDetails(id, apiKey, altLang).enqueue(object : Callback<MovieDetails> {
+                            override fun onResponse(call: Call<MovieDetails>, res: Response<MovieDetails>) {
+                                if (res.isSuccessful && res.body() != null) {
+                                    val altDetails = res.body()!!
+                                    val altTitle = altDetails.title?.takeIf { it.isNotBlank() }
+                                    val altOverview = altDetails.overview?.takeIf { it.isNotBlank() }
+                                    if (altLang.startsWith("es")) {
+                                        if (altTitle != null) movieState.value?.titleEs = altTitle
+                                        if (altOverview != null) movieState.value?.overviewEs = altOverview
+                                    } else {
+                                        if (altTitle != null) movieState.value?.titleEn = altTitle
+                                        if (altOverview != null) movieState.value?.overviewEn = altOverview
+                                    }
+                                    if (movieState.value?.overview.isNullOrBlank() && altOverview != null) {
+                                        movieState.value?.overview = altOverview
+                                    }
+                                }
+                            }
+                            override fun onFailure(call: Call<MovieDetails>, t: Throwable) {}
+                        })
                     }
                     reviewUtil.currentMovie = movieState.value
 
@@ -566,8 +764,8 @@ class MovieDetailActivity : AppCompatActivity() {
         })
     }
 
-    private fun getMovieCredits(id: Int) {
-        tmdbService.getMovieCredits(id, API_KEY, getString(R.string.tmdb_api_language)).enqueue(object : Callback<Credits> {
+    private fun getMovieCredits(id: Int, apiKey: String) {
+        tmdbService.getMovieCredits(id, apiKey, LanguageManager.getTmdbLanguage(this)).enqueue(object : Callback<Credits> {
             override fun onResponse(call: Call<Credits>, response: Response<Credits>) {
                 if (response.isSuccessful && response.body() != null) {
                     val resCredits = response.body()!!
@@ -576,12 +774,57 @@ class MovieDetailActivity : AppCompatActivity() {
                     directorState.value = dir
                     directorTextView.text = getString(R.string.director_label, dir ?: getString(R.string.unknown_director))
                     applyCreditsIfReady()
+                    if (!resCredits.cast.isNullOrEmpty()) {
+                        WikidataAwardsClient.warmUp()
+                    }
                 }
                 checkLoadingState()
             }
 
             override fun onFailure(call: Call<Credits>, t: Throwable) {
                 checkLoadingState()
+            }
+        })
+    }
+
+    private fun getWatchProviders(id: Int, apiKey: String) {
+        tmdbService.getMovieWatchProviders(id, apiKey).enqueue(object : Callback<WatchProvidersResponse> {
+            override fun onResponse(call: Call<WatchProvidersResponse>, response: Response<WatchProvidersResponse>) {
+                if (response.isSuccessful && response.body() != null) {
+                    val countryData = response.body()?.results?.get("ES")
+                    val flatrate = countryData?.flatrate.orEmpty()
+                    val link = countryData?.link
+                    watchProvidersLinkState.value = link
+
+                    val updatedPlatforms = TargetPlatform.entries.map { target ->
+                        val matchingProvider = flatrate.firstOrNull { target.matches(it.providerName) }
+                        if (matchingProvider != null) {
+                            val logo = if (!matchingProvider.logoPath.isNullOrEmpty()) {
+                                "https://image.tmdb.org/t/p/w154${matchingProvider.logoPath}"
+                            } else {
+                                "https://image.tmdb.org/t/p/w154${target.defaultLogoPath}"
+                            }
+                            PlatformAvailability(
+                                platform = target,
+                                isAvailable = true,
+                                logoUrl = logo,
+                                watchLink = link
+                            )
+                        } else {
+                            PlatformAvailability(
+                                platform = target,
+                                isAvailable = false,
+                                logoUrl = "https://image.tmdb.org/t/p/w154${target.defaultLogoPath}",
+                                watchLink = link
+                            )
+                        }
+                    }
+                    platformsState.value = updatedPlatforms
+                }
+            }
+
+            override fun onFailure(call: Call<WatchProvidersResponse>, t: Throwable) {
+                // Keep default state gracefully
             }
         })
     }
@@ -605,6 +848,7 @@ class MovieDetailActivity : AppCompatActivity() {
             if (error != null) {
                 showMessage(applicationContext, error.message)
             } else {
+                AnalyticsHelper.logMovieAdded(this, AnalyticsHelper.DESTINATION_WATCHLIST)
                 showMessage(applicationContext, result)
             }
         }
@@ -618,6 +862,7 @@ class MovieDetailActivity : AppCompatActivity() {
                 isProcessingActionState.value = false
                 showMessage(applicationContext, error.message)
             } else {
+                AnalyticsHelper.logMovieAdded(this, AnalyticsHelper.DESTINATION_DIARY)
                 showMessage(applicationContext, result)
                 deleteMovieFromWatchList()
             }
@@ -634,6 +879,27 @@ class MovieDetailActivity : AppCompatActivity() {
             isProcessingActionState.value = false
             if (error != null) {
                 showMessage(applicationContext, error.message)
+            }
+        }
+    }
+
+    private fun submitReviewReport(review: Review, reason: String?) {
+        val reviewId = review.id
+        val authorUid = review.userId
+        if (reviewId.isNullOrBlank() || authorUid.isNullOrBlank()) {
+            reportErrorState.value = getString(R.string.report_review_error)
+            return
+        }
+        isSubmittingReportState.value = true
+        reportErrorState.value = null
+        firebaseManager.reportReview(reviewId, authorUid, reason) { _, error ->
+            isSubmittingReportState.value = false
+            if (error != null) {
+                reportErrorState.value = getString(R.string.report_review_error)
+            } else {
+                reviewToReportState.value = null
+                reportErrorState.value = null
+                showMessage(applicationContext, getString(R.string.report_review_success))
             }
         }
     }
@@ -662,6 +928,57 @@ fun SectionHeader(title: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
+fun StreamingMiniRow(
+    platforms: List<PlatformAvailability>,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        platforms.forEach { item ->
+            StreamingMiniIcon(
+                item = item
+            )
+        }
+    }
+}
+
+@Composable
+fun StreamingMiniIcon(
+    item: PlatformAvailability,
+    modifier: Modifier = Modifier
+) {
+    val isAvailable = item.isAvailable
+    val brandColor = Color(item.platform.brandColorHex)
+
+    Box(
+        modifier = modifier
+            .size(30.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .background(Color.Black.copy(alpha = if (isAvailable) 0.5f else 0.25f))
+            .border(
+                width = 1.dp,
+                color = if (isAvailable) brandColor.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.08f),
+                shape = RoundedCornerShape(7.dp)
+            )
+            .alpha(if (isAvailable) 1f else 0.28f),
+        contentAlignment = Alignment.Center
+    ) {
+        AsyncImage(
+            model = item.logoUrl,
+            contentDescription = item.platform.displayName,
+            contentScale = ContentScale.Crop,
+            colorFilter = if (isAvailable) null else ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }),
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(7.dp))
+        )
+    }
+}
+
+@Composable
 fun MovieDetailBody(
     details: MovieDetails?,
     credits: Credits?,
@@ -677,7 +994,9 @@ fun MovieDetailBody(
     onLikeClick: (Review) -> Unit,
     onDislikeClick: (Review) -> Unit,
     onDeleteClick: (Review) -> Unit,
-    onReviewClick: (Review) -> Unit
+    onReportClick: (Review) -> Unit = {},
+    onReviewClick: (Review) -> Unit,
+    onActorClick: (Credits.Cast, View?, String) -> Unit = { _, _, _ -> }
 ) {
     Column(
         modifier = Modifier
@@ -759,7 +1078,7 @@ fun MovieDetailBody(
                 colors = ButtonDefaults.outlinedButtonColors(
                     containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
                 ),
-                border = ButtonDefaults.outlinedButtonBorder.copy(
+                border = ButtonDefaults.outlinedButtonBorder(!isProcessingAction).copy(
                     brush = Brush.horizontalGradient(
                         colors = listOf(
                             Color(0xFF2196F3).copy(alpha = 0.6f),
@@ -797,7 +1116,7 @@ fun MovieDetailBody(
                 colors = ButtonDefaults.outlinedButtonColors(
                     containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
                 ),
-                border = ButtonDefaults.outlinedButtonBorder.copy(
+                border = ButtonDefaults.outlinedButtonBorder(!isProcessingAction).copy(
                     brush = Brush.horizontalGradient(
                         colors = listOf(
                             Color(0xFF4CAF50).copy(alpha = 0.6f),
@@ -831,7 +1150,9 @@ fun MovieDetailBody(
         Spacer(modifier = Modifier.height(24.dp))
 
         // Overview / Synopsis Section
-        val overview = if (!details?.overview.isNullOrEmpty()) details?.overview else movie?.overview
+        val currentLang = LanguageManager.getLanguage(LocalContext.current)
+        val overview = movie?.getDisplayOverview(currentLang)
+            ?: details?.overview?.takeIf { it.isNotBlank() }
         if (!overview.isNullOrEmpty()) {
             SectionHeader(title = stringResource(R.string.synopsis_title))
             Spacer(modifier = Modifier.height(10.dp))
@@ -913,12 +1234,19 @@ fun MovieDetailBody(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 items(castList.take(12)) { actor ->
+                    val actorTransitionName = if (actor.id > 0) "actorPortrait_${actor.id}" else "actorPortraitTransition"
+                    var avatarViewRef by remember { mutableStateOf<View?>(null) }
+
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.width(84.dp)
+                        modifier = Modifier
+                            .width(84.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onActorClick(actor, avatarViewRef, actorTransitionName) }
+                            .padding(vertical = 4.dp, horizontal = 2.dp)
                     ) {
                         val profileUrl = if (!actor.profilePath.isNullOrEmpty()) {
-                            "https://image.tmdb.org/t/p/w185${actor.profilePath}"
+                            "https://image.tmdb.org/t/p/w342${actor.profilePath}"
                         } else null
 
                         Box(
@@ -931,13 +1259,67 @@ fun MovieDetailBody(
                                     CircleShape
                                 )
                         ) {
-                            AsyncImage(
-                                model = profileUrl,
-                                contentDescription = actor.name,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                                placeholder = painterResource(R.drawable.ic_default_profile),
-                                error = painterResource(R.drawable.ic_default_profile)
+                            AndroidView(
+                                factory = { ctx ->
+                                    ImageView(ctx).apply {
+                                        scaleType = ImageView.ScaleType.CENTER_CROP
+                                        this.transitionName = actorTransitionName
+                                        isClickable = false
+                                        isFocusable = false
+                                        clipToOutline = true
+                                        outlineProvider = object : android.view.ViewOutlineProvider() {
+                                            override fun getOutline(v: View, outline: android.graphics.Outline) {
+                                                outline.setOval(0, 0, v.width, v.height)
+                                            }
+                                        }
+                                        avatarViewRef = this
+                                    }
+                                },
+                                update = { imageView ->
+                                    imageView.transitionName = actorTransitionName
+                                    imageView.visibility = View.VISIBLE
+                                    imageView.alpha = 1f
+                                    avatarViewRef = imageView
+                                    if (!profileUrl.isNullOrEmpty()) {
+                                        if (imageView.tag != profileUrl || imageView.drawable == null) {
+                                            imageView.tag = profileUrl
+                                            Glide.with(imageView.context)
+                                                .load(profileUrl)
+                                                .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL)
+                                                .placeholder(R.drawable.ic_default_profile)
+                                                .error(R.drawable.ic_default_profile)
+                                                .listener(object : com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable> {
+                                                    override fun onLoadFailed(
+                                                        e: com.bumptech.glide.load.engine.GlideException?,
+                                                        model: Any?,
+                                                        target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>,
+                                                        isFirstResource: Boolean
+                                                    ): Boolean {
+                                                        imageView.visibility = View.VISIBLE
+                                                        imageView.alpha = 1f
+                                                        return false
+                                                    }
+
+                                                    override fun onResourceReady(
+                                                        resource: android.graphics.drawable.Drawable,
+                                                        model: Any,
+                                                        target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>,
+                                                        dataSource: com.bumptech.glide.load.DataSource,
+                                                        isFirstResource: Boolean
+                                                    ): Boolean {
+                                                        imageView.visibility = View.VISIBLE
+                                                        imageView.alpha = 1f
+                                                        return false
+                                                    }
+                                                })
+                                                .into(imageView)
+                                        }
+                                    } else {
+                                        imageView.tag = null
+                                        imageView.setImageResource(R.drawable.ic_default_profile)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize()
                             )
                         }
                         Spacer(modifier = Modifier.height(6.dp))
@@ -1022,14 +1404,17 @@ fun MovieDetailBody(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 reviews.forEach { review ->
-                    ReviewItemCard(
-                        review = review,
-                        currentUserId = currentUserId,
-                        onLikeClick = onLikeClick,
-                        onDislikeClick = onDislikeClick,
-                        onDeleteClick = onDeleteClick,
-                        onReviewClick = onReviewClick
-                    )
+                    key(review.id ?: review.hashCode()) {
+                        ReviewItemCard(
+                            review = review,
+                            currentUserId = currentUserId,
+                            onLikeClick = onLikeClick,
+                            onDislikeClick = onDislikeClick,
+                            onDeleteClick = onDeleteClick,
+                            onReportClick = onReportClick,
+                            onReviewClick = onReviewClick
+                        )
+                    }
                 }
             }
         }
@@ -1045,6 +1430,7 @@ fun ReviewItemCard(
     onLikeClick: (Review) -> Unit,
     onDislikeClick: (Review) -> Unit,
     onDeleteClick: (Review) -> Unit,
+    onReportClick: (Review) -> Unit = {},
     onReviewClick: (Review) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1071,11 +1457,6 @@ fun ReviewItemCard(
                     modifier = Modifier
                         .size(42.dp)
                         .clip(CircleShape)
-                        .border(
-                            1.dp,
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.3f),
-                            CircleShape
-                        )
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -1121,8 +1502,11 @@ fun ReviewItemCard(
                 val likeCount = review.likeCount?.size ?: 0
                 val dislikeCount = review.dislikeCount?.size ?: 0
 
-                val isLiked = currentUserId != null && review.likeCount?.contains(currentUserId) == true
-                val isDisliked = currentUserId != null && review.dislikeCount?.contains(currentUserId) == true
+                val isLiked = review.isLikedByCurrentUser || (currentUserId != null && review.likeCount?.contains(currentUserId) == true)
+                val isDisliked = review.isDislikedByCurrentUser || (currentUserId != null && review.dislikeCount?.contains(currentUserId) == true)
+
+                val likeActiveColor = colorResource(R.color.accent_green_dark)
+                val dislikeActiveColor = colorResource(R.color.accent_red)
 
                 IconButton(
                     onClick = { onLikeClick(review) },
@@ -1130,8 +1514,8 @@ fun ReviewItemCard(
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_thumb_up),
-                        contentDescription = "Me gusta",
-                        tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                        contentDescription = stringResource(R.string.like_review),
+                        tint = if (isLiked) likeActiveColor else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -1139,7 +1523,7 @@ fun ReviewItemCard(
                     text = "$likeCount",
                     fontSize = 12.sp,
                     fontWeight = if (isLiked) FontWeight.Bold else FontWeight.Normal,
-                    color = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    color = if (isLiked) likeActiveColor else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                 )
 
                 Spacer(modifier = Modifier.width(14.dp))
@@ -1150,8 +1534,8 @@ fun ReviewItemCard(
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_thumb_down),
-                        contentDescription = "No me gusta",
-                        tint = if (isDisliked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                        contentDescription = stringResource(R.string.dislike_review),
+                        tint = if (isDisliked) dislikeActiveColor else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -1159,7 +1543,7 @@ fun ReviewItemCard(
                     text = "$dislikeCount",
                     fontSize = 12.sp,
                     fontWeight = if (isDisliked) FontWeight.Bold else FontWeight.Normal,
-                    color = if (isDisliked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    color = if (isDisliked) dislikeActiveColor else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                 )
 
                 Spacer(modifier = Modifier.weight(1f))
@@ -1171,9 +1555,30 @@ fun ReviewItemCard(
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_delete),
-                            contentDescription = "Eliminar",
+                            contentDescription = stringResource(R.string.delete),
                             tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
                             modifier = Modifier.size(16.dp)
+                        )
+                    }
+                } else if (currentUserId != null && !review.userId.isNullOrBlank() && !review.id.isNullOrBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onReportClick(review) }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_flag),
+                            contentDescription = stringResource(R.string.report_review_action),
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.report_review_action),
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
                         )
                     }
                 }

@@ -27,28 +27,37 @@ import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.viewinterop.AndroidView
 import com.bumptech.glide.Glide
 import com.merino.ddfilms.utils.DateFormatter
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.Fragment
 import coil.compose.AsyncImage
+import com.google.firebase.auth.FirebaseAuth
 import com.merino.ddfilms.R
 import com.merino.ddfilms.api.FirebaseManager
 import com.merino.ddfilms.model.Movie
 import com.merino.ddfilms.model.Review
 import com.merino.ddfilms.ui.MovieDetailActivity
 import com.merino.ddfilms.ui.components.CinematicRatingBar
+import com.merino.ddfilms.ui.components.ReportReviewBottomSheet
 import com.merino.ddfilms.ui.theme.CinematicTheme
 import com.merino.ddfilms.utils.ReviewUtil
+import com.merino.ddfilms.utils.Utils.showMessage
 
 class ReviewsFragment : Fragment() {
 
     private lateinit var reviewUtil: ReviewUtil
+    private val firebaseManager = FirebaseManager.getInstance()
     private val reviewsState = mutableStateOf<List<Review>>(emptyList())
     private val currentFilterState = mutableStateOf("recientes")
     private val dateFormatter = DateFormatter()
+    private val reviewToReportState = mutableStateOf<Review?>(null)
+    private val isSubmittingReportState = mutableStateOf(false)
+    private val reportErrorState = mutableStateOf<String?>(null)
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -56,15 +65,17 @@ class ReviewsFragment : Fragment() {
         savedInstanceState: Bundle?
     ): View {
         reviewUtil = ReviewUtil(requireContext())
-        loadReviews()
+        setupReviewUtil()
 
         return ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
+                val currentUserId = FirebaseAuth.getInstance().currentUser?.uid
                 CinematicTheme {
                     ReviewsScreen(
                         reviews = reviewsState.value,
                         currentFilter = currentFilterState.value,
+                        currentUserId = currentUserId,
                         onFilterChange = { filter ->
                             currentFilterState.value = filter
                             applyFilter(filter)
@@ -81,6 +92,10 @@ class ReviewsFragment : Fragment() {
                                 reviewUtil.onDislikeClicked(review, index)
                             }
                         },
+                        onReportClick = { review ->
+                            reportErrorState.value = null
+                            reviewToReportState.value = review
+                        },
                         onReviewClick = { review, view ->
                             val intent = Intent(requireContext(), MovieDetailActivity::class.java).apply {
                                 val movie = Movie().apply {
@@ -89,14 +104,17 @@ class ReviewsFragment : Fragment() {
                                     posterPath = review.posterPath
                                     backdropPath = review.backdropPath
                                 }
+                                val tName = view?.transitionName ?: if (movie.id != 0) "moviePoster_${movie.id}" else "moviePosterTransition"
                                 putExtra("movie", movie)
                                 putExtra("highlight_review_id", review.id)
+                                putExtra("transition_name", tName)
                             }
                             if (view != null) {
+                                val tName = view.transitionName ?: "moviePosterTransition"
                                 val options = androidx.core.app.ActivityOptionsCompat.makeSceneTransitionAnimation(
                                     requireActivity(),
                                     view,
-                                    "moviePosterTransition"
+                                    tName
                                 )
                                 androidx.core.app.ActivityCompat.startActivity(requireContext(), intent, options.toBundle())
                             } else {
@@ -111,23 +129,86 @@ class ReviewsFragment : Fragment() {
                             }
                         }
                     )
+
+                    val reviewToReport = reviewToReportState.value
+                    if (reviewToReport != null) {
+                        ReportReviewBottomSheet(
+                            isSubmitting = isSubmittingReportState.value,
+                            errorMessage = reportErrorState.value,
+                            onDismiss = {
+                                if (!isSubmittingReportState.value) {
+                                    reviewToReportState.value = null
+                                    reportErrorState.value = null
+                                }
+                            },
+                            onSubmit = { reason ->
+                                submitReviewReport(reviewToReport, reason)
+                            }
+                        )
+                    }
                 }
             }
         }
     }
 
-    private fun loadReviews() {
+    override fun onResume() {
+        super.onResume()
+        if (::reviewUtil.isInitialized) {
+            reviewUtil.loadAllReviews()
+        }
+    }
+
+    private fun setupReviewUtil() {
         reviewUtil.setOnReviewsLoadedListener {
             reviewsState.value = reviewUtil.reviewsList.toList()
         }
-        reviewUtil.loadAllReviews()
+        reviewUtil.setOnReviewsUpdatedListener { updatedList ->
+            reviewsState.value = updatedList
+        }
+        applyFilter(currentFilterState.value)
 
         reviewUtil.reviewAdapter.registerAdapterDataObserver(object : androidx.recyclerview.widget.RecyclerView.AdapterDataObserver() {
             override fun onChanged() {
                 super.onChanged()
                 reviewsState.value = reviewUtil.reviewsList.toList()
             }
+
+            override fun onItemRangeChanged(positionStart: Int, itemCount: Int) {
+                super.onItemRangeChanged(positionStart, itemCount)
+                reviewsState.value = reviewUtil.reviewsList.toList()
+            }
+
+            override fun onItemRangeInserted(positionStart: Int, itemCount: Int) {
+                super.onItemRangeInserted(positionStart, itemCount)
+                reviewsState.value = reviewUtil.reviewsList.toList()
+            }
+
+            override fun onItemRangeRemoved(positionStart: Int, itemCount: Int) {
+                super.onItemRangeRemoved(positionStart, itemCount)
+                reviewsState.value = reviewUtil.reviewsList.toList()
+            }
         })
+    }
+
+    private fun submitReviewReport(review: Review, reason: String?) {
+        val reviewId = review.id
+        val authorUid = review.userId
+        if (reviewId.isNullOrBlank() || authorUid.isNullOrBlank()) {
+            reportErrorState.value = getString(R.string.report_review_error)
+            return
+        }
+        isSubmittingReportState.value = true
+        reportErrorState.value = null
+        firebaseManager.reportReview(reviewId, authorUid, reason) { _, error ->
+            isSubmittingReportState.value = false
+            if (error != null) {
+                reportErrorState.value = getString(R.string.report_review_error)
+            } else {
+                reviewToReportState.value = null
+                reportErrorState.value = null
+                showMessage(context, getString(R.string.report_review_success))
+            }
+        }
     }
 
     private fun applyFilter(filter: String) {
@@ -147,9 +228,11 @@ class ReviewsFragment : Fragment() {
 fun ReviewsScreen(
     reviews: List<Review>,
     currentFilter: String,
+    currentUserId: String? = null,
     onFilterChange: (String) -> Unit,
     onLikeClick: (Review) -> Unit,
     onDislikeClick: (Review) -> Unit,
+    onReportClick: (Review) -> Unit = {},
     onReviewClick: (Review, View?) -> Unit,
     onBackClick: () -> Unit
 ) {
@@ -171,13 +254,13 @@ fun ReviewsScreen(
                 IconButton(onClick = onBackClick) {
                     Icon(
                         painter = painterResource(id = R.drawable.ic_arrow_back),
-                        contentDescription = "Volver",
+                        contentDescription = stringResource(R.string.back_arrow_desc),
                         tint = MaterialTheme.colorScheme.onBackground
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Reseñas de la Comunidad",
+                    text = stringResource(R.string.community_reviews_title),
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     modifier = Modifier.weight(1f)
                 )
@@ -191,18 +274,18 @@ fun ReviewsScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             val filters = listOf(
-                "recientes" to "Más Recientes",
-                "antiguas" to "Más Antiguas",
-                "likes" to "Likes",
-                "dislikes" to "Dislikes",
-                "mejor_valoracion" to "Mejor Valoración",
-                "peor_valoracion" to "Peor Valoración"
+                "recientes" to R.string.tab_recent,
+                "antiguas" to R.string.tab_oldest,
+                "likes" to R.string.tab_likes,
+                "dislikes" to R.string.tab_dislikes,
+                "mejor_valoracion" to R.string.tab_highest_rating,
+                "peor_valoracion" to R.string.tab_lowest_rating
             )
-            filters.forEachIndexed { index, (id, label) ->
+            filters.forEachIndexed { index, (id, labelRes) ->
                 Tab(
                     selected = currentFilter == id,
                     onClick = { onFilterChange(id) },
-                    text = { Text(label, fontSize = 13.sp) }
+                    text = { Text(stringResource(labelRes), fontSize = 13.sp) }
                 )
             }
         }
@@ -214,7 +297,7 @@ fun ReviewsScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
-                Text("No hay reseñas disponibles.", color = Color.Gray)
+                Text(stringResource(R.string.no_reviews_available), color = Color.Gray)
             }
         } else {
             LazyColumn(
@@ -222,11 +305,16 @@ fun ReviewsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                itemsIndexed(reviews) { index, review ->
+                itemsIndexed(
+                    items = reviews,
+                    key = { index, review -> review.id ?: index }
+                ) { index, review ->
                     ReviewsItemCard(
                         review = review,
+                        currentUserId = currentUserId,
                         onLikeClick = onLikeClick,
                         onDislikeClick = onDislikeClick,
+                        onReportClick = onReportClick,
                         onCardClick = { view -> onReviewClick(review, view) }
                     )
                 }
@@ -251,8 +339,10 @@ private fun getFilterIndex(filter: String): Int {
 @Composable
 fun ReviewsItemCard(
     review: Review,
+    currentUserId: String? = null,
     onLikeClick: (Review) -> Unit,
     onDislikeClick: (Review) -> Unit,
+    onReportClick: (Review) -> Unit = {},
     onCardClick: (View?) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -279,7 +369,7 @@ fun ReviewsItemCard(
                 Spacer(modifier = Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = review.userName ?: "Usuario",
+                        text = review.userName ?: stringResource(R.string.default_user_name),
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -317,11 +407,13 @@ fun ReviewsItemCard(
                     "https://image.tmdb.org/t/p/w200${review.posterPath}"
                 } else null
 
+                val tName = if (review.movieId != 0) "moviePoster_${review.movieId}" else "moviePosterTransition"
+
                 AndroidView(
                     factory = { ctx ->
                         ImageView(ctx).apply {
                             scaleType = ImageView.ScaleType.CENTER_CROP
-                            transitionName = "moviePosterTransition"
+                            this.transitionName = tName
                             clipToOutline = true
                             outlineProvider = object : android.view.ViewOutlineProvider() {
                                 override fun getOutline(v: View, outline: android.graphics.Outline) {
@@ -333,6 +425,9 @@ fun ReviewsItemCard(
                         }
                     },
                     update = { imageView ->
+                        imageView.transitionName = tName
+                        imageView.visibility = View.VISIBLE
+                        imageView.alpha = 1f
                         posterViewRef = imageView
                         if (!posterUrl.isNullOrEmpty()) {
                             Glide.with(imageView.context)
@@ -350,7 +445,7 @@ fun ReviewsItemCard(
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Text(
-                    text = review.movieTitle ?: "Película",
+                    text = review.movieTitle ?: stringResource(R.string.default_movie_title),
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
@@ -371,44 +466,77 @@ fun ReviewsItemCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Likes/Dislikes Row
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            // Likes/Dislikes & Report Row
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 val liked = review.isLikedByCurrentUser
+                val disliked = review.isDislikedByCurrentUser
+
+                val likeActiveColor = colorResource(id = R.color.accent_green_dark)
+                val dislikeActiveColor = colorResource(id = R.color.accent_red)
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.clickable { onLikeClick(review) }
                 ) {
                     Icon(
                         painter = painterResource(id = R.drawable.ic_thumb_up),
-                        contentDescription = "Me gusta",
-                        tint = if (liked) MaterialTheme.colorScheme.primary else Color.Gray,
+                        contentDescription = stringResource(R.string.like_review),
+                        tint = if (liked) likeActiveColor else Color.Gray,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = (review.likeCount?.size ?: 0).toString(),
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (liked) MaterialTheme.colorScheme.primary else Color.Gray
+                        color = if (liked) likeActiveColor else Color.Gray
                     )
                 }
 
-                val disliked = review.isDislikedByCurrentUser
+                Spacer(modifier = Modifier.width(16.dp))
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.clickable { onDislikeClick(review) }
                 ) {
                     Icon(
                         painter = painterResource(id = R.drawable.ic_thumb_down),
-                        contentDescription = "No me gusta",
-                        tint = if (disliked) MaterialTheme.colorScheme.primary else Color.Gray,
+                        contentDescription = stringResource(R.string.dislike_review),
+                        tint = if (disliked) dislikeActiveColor else Color.Gray,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = (review.dislikeCount?.size ?: 0).toString(),
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (disliked) MaterialTheme.colorScheme.primary else Color.Gray
+                        color = if (disliked) dislikeActiveColor else Color.Gray
                     )
+                }
+
+                if (currentUserId != null && !review.userId.isNullOrBlank() && review.userId != currentUserId && !review.id.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.weight(1f))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onReportClick(review) }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_flag),
+                            contentDescription = stringResource(R.string.report_review_action),
+                            tint = Color.Gray,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.report_review_action),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.Gray
+                        )
+                    }
                 }
             }
         }

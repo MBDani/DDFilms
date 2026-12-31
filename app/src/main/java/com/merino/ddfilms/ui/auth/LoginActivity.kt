@@ -1,7 +1,6 @@
 package com.merino.ddfilms.ui.auth
 
 import android.content.Intent
-import android.content.SharedPreferences
 import android.os.Bundle
 import android.view.View
 import android.widget.Button
@@ -11,12 +10,12 @@ import androidx.appcompat.app.AppCompatActivity
 import com.google.firebase.auth.FirebaseAuth
 import com.merino.ddfilms.R
 import com.merino.ddfilms.ui.MainActivity
+import com.merino.ddfilms.utils.AnalyticsHelper
 import com.merino.ddfilms.utils.EdgeToEdgeHelper
 
 class LoginActivity : AppCompatActivity() {
 
     private lateinit var mAuth: FirebaseAuth
-    private lateinit var preferences: SharedPreferences
     private lateinit var emailEditText: EditText
     private lateinit var passwordEditText: EditText
 
@@ -25,7 +24,6 @@ class LoginActivity : AppCompatActivity() {
         setContentView(R.layout.activity_login)
 
         mAuth = FirebaseAuth.getInstance()
-        preferences = getSharedPreferences("Preferences", MODE_PRIVATE)
 
         emailEditText = findViewById(R.id.email_edit_text)
         passwordEditText = findViewById(R.id.password_edit_text)
@@ -39,7 +37,11 @@ class LoginActivity : AppCompatActivity() {
 
         EdgeToEdgeHelper.applyWindowInsets(
             findViewById(R.id.login_container),
-            true, true, true, true
+            applyTop = true,
+            applyBottom = true,
+            applyLeft = true,
+            applyRight = true,
+            includeIme = true
         )
     }
 
@@ -47,7 +49,7 @@ class LoginActivity : AppCompatActivity() {
         mAuth.signInWithEmailAndPassword(email, password)
             .addOnCompleteListener(this) { task ->
                 if (task.isSuccessful) {
-                    setSharedPreferences()
+                    AnalyticsHelper.logLogin(this@LoginActivity)
                     val intent = Intent(this@LoginActivity, MainActivity::class.java)
                     startActivity(intent)
                     finish()
@@ -55,13 +57,6 @@ class LoginActivity : AppCompatActivity() {
                     Toast.makeText(this@LoginActivity, getString(R.string.login_failed), Toast.LENGTH_SHORT).show()
                 }
             }
-    }
-
-    private fun setSharedPreferences() {
-        val editor = preferences.edit()
-        editor.putString("usuario_email", emailEditText.text.toString().trim())
-        editor.putString("usuario_contraseña", passwordEditText.text.toString())
-        editor.apply()
     }
 
     fun navigateToRegisterActivity(view: View) {

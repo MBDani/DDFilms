@@ -150,7 +150,7 @@ class WriteReviewDialogFragment(
             if (currentRating > 0) {
                 submitReview()
             } else {
-                showMessage(context, "Es obligatoria la puntucación")
+                showMessage(context, getString(R.string.rating_required))
             }
         }
 
@@ -179,14 +179,12 @@ class WriteReviewDialogFragment(
                 reviewEditText.text.toString().trim()
             } else ""
 
-            var rev = review
-            if (rev == null) {
-                rev = Review()
-                review = rev
+            val updatedReview = (review?.copy() ?: Review()).apply {
+                rating = currentRating
+                reviewText = reviewTextContent
             }
-            rev.rating = currentRating
-            rev.reviewText = reviewTextContent
-            listener?.onReviewSubmitted(rev)
+            review = updatedReview
+            listener?.onReviewSubmitted(updatedReview)
         }
 
         dismiss()

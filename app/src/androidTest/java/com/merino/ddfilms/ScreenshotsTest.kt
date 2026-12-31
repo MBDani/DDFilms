@@ -104,6 +104,14 @@ class ScreenshotsTest {
             openFeaturedDetail()
             sleep(7_000) // detalle, reparto y reseñas (TMDB + Firestore)
             screenshot("03-detalle.png")
+        }
+
+        step("09-actor") {
+            openActorFromDetail()
+            sleep(6_000) // biografía y filmografía TMDB
+            screenshot("09-actor.png")
+            device.pressBack()
+            sleep(2_500)
             backToHome()
         }
 
@@ -380,6 +388,40 @@ class ScreenshotsTest {
             }
         }
         throw AssertionError("No se abrió el detalle de ninguna película")
+    }
+
+    /** Desde el detalle: scroll a «Main Cast» y toque en el primer actor. */
+    private fun openActorFromDetail() {
+        val cast = scrollFindText("Main Cast", maxSwipes = 6) ||
+            scrollFindText("Cast", maxSwipes = 3)
+        assertTrue("No apareció la sección de reparto", cast)
+        val title = findTextExactCI("Main Cast") ?: findTextExactCI("Cast")
+        val ty = title?.visibleBounds?.bottom ?: (device.displayHeight * 0.5).toInt()
+        // Primer actor: columna de 84dp bajo el título, foto circular 72dp.
+        val attempts = listOf(
+            (device.displayWidth * 0.14).toInt() to ty + 110,
+            (device.displayWidth * 0.14).toInt() to ty + 180,
+            (device.displayWidth * 0.36).toInt() to ty + 110
+        )
+        for ((i, c) in attempts.withIndex()) {
+            dismissDialogs()
+            log("actor: intento ${i + 1} en (${c.first}, ${c.second})")
+            device.click(c.first, c.second)
+            val deadline = System.currentTimeMillis() + 20_000
+            while (System.currentTimeMillis() < deadline) {
+                dismissDialogs()
+                if (findTextExactCI("Biography") != null ||
+                    findTextExactCI("Known For") != null ||
+                    findTextExactCI("Personal Info") != null
+                ) {
+                    log("pantalla de actor abierta en intento ${i + 1}")
+                    return
+                }
+                sleep(800)
+            }
+            diag("actor-intento-${i + 1}")
+        }
+        throw AssertionError("No se abrió la pantalla de actor")
     }
 
     private fun backToHome() {

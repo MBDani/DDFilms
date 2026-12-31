@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.MenuItem
 import android.widget.EditText
 import android.widget.TextView
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
 import com.merino.ddfilms.R
@@ -35,13 +36,19 @@ class EditListActivity : AppCompatActivity() {
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        supportActionBar?.title = "Editar lista"
+        supportActionBar?.title = getString(R.string.edit_list)
 
         listNameInput.setText(currentListName)
         loadListUsers()
 
         EdgeToEdgeHelper.applyWindowInsetsPending(findViewById(R.id.appbar_layout), true, false)
         EdgeToEdgeHelper.applyWindowInsetsPending(findViewById(R.id.edit_list_root), false, true)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                handleBackAction()
+            }
+        })
     }
 
     private fun loadListUsers() {
@@ -66,24 +73,19 @@ class EditListActivity : AppCompatActivity() {
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         if (item.itemId == android.R.id.home) {
-            handleBackPressed()
+            handleBackAction()
             return true
         }
         return super.onOptionsItemSelected(item)
     }
 
-    private fun handleBackPressed() {
+    private fun handleBackAction() {
         val newName = listNameInput.text.toString().trim()
         if (newName != currentListName) {
             saveListName(newName)
         } else {
-            onBackPressedDispatcher.onBackPressed()
+            finish()
         }
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        handleBackPressed()
     }
 
     private fun saveListName(newName: String) {

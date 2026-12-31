@@ -17,7 +17,10 @@ import com.merino.ddfilms.R
 import com.merino.ddfilms.model.Movie
 import com.merino.ddfilms.model.MovieLists
 import com.merino.ddfilms.model.Review
+import com.merino.ddfilms.model.ReviewReport
+import com.merino.ddfilms.notifications.PushNotificationClient
 import com.merino.ddfilms.ui.auth.LoginActivity
+import com.merino.ddfilms.utils.MovieDateUtils
 import com.merino.ddfilms.utils.StringUtils.MOVIE_LIST
 import com.merino.ddfilms.utils.StringUtils.WATCH_LIST
 import com.merino.ddfilms.utils.TaskCompletionCallback
@@ -71,12 +74,27 @@ class FirebaseManager {
             .addOnFailureListener { e -> callback.onComplete(null, e) }
     }
 
+    fun getCachedTmdbApiKey(): String? {
+        return try {
+            firebaseRemoteConfig.getString("TMDB_API_KEY").takeIf { it.isNotBlank() }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     fun getTmdbApiKey(callback: TaskCompletionCallback<String>) {
         firebaseRemoteConfig.fetchAndActivate().addOnCompleteListener { task ->
-            if (task.isSuccessful) {
-                callback.onComplete(firebaseRemoteConfig.getString("TMDB_API_KEY"), null)
+            val key = try {
+                firebaseRemoteConfig.getString("TMDB_API_KEY")
+            } catch (e: Exception) {
+                ""
+            }
+            if (key.isNotBlank()) {
+                callback.onComplete(key, null)
+            } else if (task.isSuccessful) {
+                callback.onComplete(null, Exception("TMDB_API_KEY está vacía"))
             } else {
-                callback.onComplete(null, Exception("TMDB_API_KEY_KEY no encontrado"))
+                callback.onComplete(null, task.exception ?: Exception("TMDB_API_KEY no encontrado"))
             }
         }
     }
@@ -146,6 +164,16 @@ class FirebaseManager {
     }
 
     fun addMovieToList(collection: String, documentID: String, movie: Movie, callback: TaskCompletionCallback<String>) {
+        addMovieToList(collection, documentID, movie, null, callback)
+    }
+
+    fun addMovieToList(
+        collection: String,
+        documentID: String,
+        movie: Movie,
+        addedDate: String?,
+        callback: TaskCompletionCallback<String>
+    ) {
         getMovieListByID(documentID, collection) { documentSnapshot, error ->
             if (error != null) {
                 callback.onComplete(null, error)
@@ -155,7 +183,15 @@ class FirebaseManager {
                 if (movieAlreadyExists) {
                     callback.onComplete(null, Exception("La película ya se encuentra en la lista: $listName"))
                 } else {
-                    addMovie(movie, getCurrentUserUID(), callback, documentSnapshot, "Película agregada a la lista $listName", "Error al agregar la película a la lista")
+                    addMovie(
+                        movie = movie,
+                        userID = getCurrentUserUID(),
+                        callback = callback,
+                        documentSnapshot = documentSnapshot,
+                        successMessage = "Película agregada a la lista $listName",
+                        errorMessage = "Error al agregar la película a la lista",
+                        addedDate = addedDate
+                    )
                 }
             }
         }
@@ -187,10 +223,18 @@ class FirebaseManager {
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun addMovie(movie: Movie, userID: String, callback: TaskCompletionCallback<String>, documentSnapshot: DocumentSnapshot, successMessage: String, errorMessage: String) {
-        val date = Date()
-        val formattedDate = Utils.formatDate(date)
-        movie.createdAt = formattedDate
+    private fun addMovie(
+        movie: Movie,
+        userID: String,
+        callback: TaskCompletionCallback<String>,
+        documentSnapshot: DocumentSnapshot,
+        successMessage: String,
+        errorMessage: String,
+        addedDate: String? = null
+    ) {
+        val effectiveDate = MovieDateUtils.normalizeDateString(addedDate) ?: MovieDateUtils.todayFormatted()
+        val lastUpdatedDate = MovieDateUtils.todayFormatted()
+        movie.createdAt = effectiveDate
 
         getUserName(userID) { userName, errorGetUser ->
             if (errorGetUser != null) {
@@ -201,34 +245,39 @@ class FirebaseManager {
 
                 firebaseFirestore.runTransaction { transaction ->
                     val snapshot = transaction.get(docRef)
-                    var moviesMaps = snapshot.get("movies") as? MutableList<Map<String, Any?>>
-                    if (moviesMaps == null) {
-                        moviesMaps = ArrayList()
-                    }
+                    val existingMovies = parseMovieList(snapshot).toMutableList()
+                    existingMovies.add(movie)
 
-                    val newMovieMap = movie.toMap()
-                    moviesMaps.add(newMovieMap)
+                    val sortedMovies = MovieDateUtils.sortMoviesForStorage(existingMovies)
+                    val updatedMaps = sortedMovies.map { it.toMap() }
+                    val count = sortedMovies.size
+                    val coverPreviews = buildCoverPreviews(sortedMovies)
 
-                    val count = moviesMaps.size
-                    val coverPreviews = ArrayList<String>()
-                    val start = Math.max(0, moviesMaps.size - 3)
-                    for (i in start until moviesMaps.size) {
-                        val poster = moviesMaps[i]["posterPath"] as? String
-                        if (!poster.isNullOrEmpty()) {
-                            coverPreviews.add(poster)
-                        }
-                    }
-
-                    transaction.update(docRef, "movies", moviesMaps)
+                    transaction.update(docRef, "movies", updatedMaps)
                     transaction.update(docRef, "moviesCount", count)
                     transaction.update(docRef, "coverPreviews", coverPreviews)
-                    transaction.update(docRef, "lastUpdated", formattedDate)
+                    transaction.update(docRef, "lastUpdated", lastUpdatedDate)
                     null
                 }
-                .addOnSuccessListener { callback.onComplete(successMessage, null) }
+                .addOnSuccessListener {
+                    notifyMovieAddedToSharedList(documentSnapshot, movie, userID, userName)
+                    callback.onComplete(successMessage, null)
+                }
                 .addOnFailureListener { e -> callback.onComplete(null, Exception("$errorMessage: ${e.message}")) }
             }
         }
+    }
+
+    private fun buildCoverPreviews(movies: List<Movie>): ArrayList<String> {
+        val coverPreviews = ArrayList<String>()
+        val start = Math.max(0, movies.size - 3)
+        for (i in start until movies.size) {
+            val poster = movies[i].posterPath
+            if (!poster.isNullOrBlank()) {
+                coverPreviews.add(poster)
+            }
+        }
+        return coverPreviews
     }
 
     fun getMoviesFromList(listID: String, collectionName: String, callback: TaskCompletionCallback<List<Movie>>) {
@@ -421,7 +470,7 @@ class FirebaseManager {
 
                     if (updated) {
                         firebaseFirestore.collection("movieLists").document(listID)
-                            .update("movies", movies)
+                            .update("movies", movies.map { it.toMap() })
                             .addOnSuccessListener { callback.onComplete(true, null) }
                             .addOnFailureListener { e -> callback.onComplete(false, e) }
                     } else {
@@ -434,25 +483,235 @@ class FirebaseManager {
             .addOnFailureListener { e -> callback.onComplete(false, e) }
     }
 
+    fun updateMoviesAddedDate(
+        collection: String,
+        listID: String,
+        movieIds: Set<Int>,
+        newDate: String,
+        callback: TaskCompletionCallback<Boolean>
+    ) {
+        if (movieIds.isEmpty()) {
+            callback.onComplete(false, Exception("No se han seleccionado películas"))
+            return
+        }
+        val targetDate = MovieDateUtils.normalizeDateString(newDate) ?: newDate
+        val docRef = firebaseFirestore.collection(collection).document(listID)
+
+        firebaseFirestore.runTransaction { transaction ->
+            val snapshot = transaction.get(docRef)
+            val movies = parseMovieList(snapshot)
+            var updated = false
+
+            for (m in movies) {
+                if (m.id in movieIds) {
+                    m.createdAt = targetDate
+                    updated = true
+                }
+            }
+
+            if (updated) {
+                val sorted = MovieDateUtils.sortMoviesForStorage(movies)
+                val coverPreviews = buildCoverPreviews(sorted)
+                transaction.update(docRef, "movies", sorted.map { it.toMap() })
+                transaction.update(docRef, "coverPreviews", coverPreviews)
+                transaction.update(docRef, "lastUpdated", MovieDateUtils.todayFormatted())
+            }
+            updated
+        }
+            .addOnSuccessListener { updated ->
+                if (updated) {
+                    callback.onComplete(true, null)
+                } else {
+                    callback.onComplete(false, Exception("Película no encontrada en la lista"))
+                }
+            }
+            .addOnFailureListener { e -> callback.onComplete(false, e) }
+    }
+
+    fun updateDateGroupAddedDate(
+        collection: String,
+        listID: String,
+        oldDate: String,
+        newDate: String,
+        callback: TaskCompletionCallback<Boolean>
+    ) {
+        val oldNorm = MovieDateUtils.normalizeDateString(oldDate) ?: oldDate
+        val targetDate = MovieDateUtils.normalizeDateString(newDate) ?: newDate
+        val docRef = firebaseFirestore.collection(collection).document(listID)
+
+        firebaseFirestore.runTransaction { transaction ->
+            val snapshot = transaction.get(docRef)
+            val movies = parseMovieList(snapshot)
+            var updated = false
+
+            for (m in movies) {
+                if (MovieDateUtils.normalizeDateString(m.createdAt) == oldNorm) {
+                    m.createdAt = targetDate
+                    updated = true
+                }
+            }
+
+            if (updated) {
+                val sorted = MovieDateUtils.sortMoviesForStorage(movies)
+                val coverPreviews = buildCoverPreviews(sorted)
+                transaction.update(docRef, "movies", sorted.map { it.toMap() })
+                transaction.update(docRef, "coverPreviews", coverPreviews)
+                transaction.update(docRef, "lastUpdated", MovieDateUtils.todayFormatted())
+            }
+            updated
+        }
+            .addOnSuccessListener { updated ->
+                if (updated) {
+                    callback.onComplete(true, null)
+                } else {
+                    callback.onComplete(false, Exception("No se encontraron películas en esa fecha"))
+                }
+            }
+            .addOnFailureListener { e -> callback.onComplete(false, e) }
+    }
+
+    fun updateMovieListMovies(listID: String, collectionName: String, movies: List<Movie>, callback: TaskCompletionCallback<Boolean>? = null) {
+        val moviesMaps = movies.map { it.toMap() }
+        firebaseFirestore.collection(collectionName).document(listID)
+            .update("movies", moviesMaps)
+            .addOnSuccessListener { callback?.onComplete(true, null) }
+            .addOnFailureListener { e -> callback?.onComplete(false, e) }
+    }
+
     fun postReview(review: Review, callback: TaskCompletionCallback<Review>) {
         val docRef = firebaseFirestore.collection("reviews").document()
         review.id = docRef.id
 
         docRef.set(review)
-            .addOnSuccessListener { callback.onComplete(review, null) }
+            .addOnSuccessListener {
+                notifyNewReviewCreated(review)
+                callback.onComplete(review, null)
+            }
             .addOnFailureListener { e -> callback.onComplete(null, Exception("Error al añadir la reseña", e)) }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun notifyMovieAddedToSharedList(documentSnapshot: DocumentSnapshot, movie: Movie, senderUid: String, senderName: String?) {
+        val users = documentSnapshot.get("userID") as? List<String> ?: return
+        if (users.size > 1) {
+            val otherUsers = users.filter { it != senderUid }
+            val listName = documentSnapshot.getString("name") ?: "Lista"
+            val movieTitleEs = movie.titleEs ?: movie.title ?: movie.originalTitle ?: "una película"
+            val movieTitleEn = movie.titleEn ?: movie.title ?: movie.originalTitle ?: "a movie"
+            val authorEs = senderName ?: "Un usuario"
+            val authorEn = senderName ?: "A user"
+
+            val notifData = HashMap<String, Any?>()
+            notifData["type"] = "MOVIE_ADDED"
+            notifData["title"] = "¡Nueva película en $listName!"
+            notifData["body"] = "$authorEs ha añadido \"$movieTitleEs\" a la lista $listName"
+            notifData["titleEs"] = "¡Nueva película en $listName!"
+            notifData["titleEn"] = "New movie in $listName!"
+            notifData["bodyEs"] = "$authorEs ha añadido \"$movieTitleEs\" a la lista $listName"
+            notifData["bodyEn"] = "$authorEn added \"$movieTitleEn\" to $listName"
+            notifData["senderUid"] = senderUid
+            notifData["senderName"] = authorEs
+            notifData["targetUserIds"] = otherUsers
+            notifData["isGlobal"] = false
+            notifData["listId"] = documentSnapshot.id
+            notifData["createdAt"] = System.currentTimeMillis()
+
+            PushNotificationClient.sendNotification(notifData)
+        }
+    }
+
+    private fun notifyNewReviewCreated(review: Review) {
+        val movieTitleEs = review.movieTitle ?: "una película"
+        val movieTitleEn = review.movieTitle ?: "a movie"
+        val authorNameEs = review.userName ?: "Un usuario"
+        val authorNameEn = review.userName ?: "A user"
+        val senderUid = review.userId ?: getCurrentUserUID()
+
+        val notifData = HashMap<String, Any?>()
+        notifData["type"] = "NEW_REVIEW"
+        notifData["title"] = "¡Nueva reseña en DDFilms!"
+        notifData["body"] = "$authorNameEs ha publicado una reseña de \"$movieTitleEs\""
+        notifData["titleEs"] = "¡Nueva reseña en DDFilms!"
+        notifData["titleEn"] = "New review on DDFilms!"
+        notifData["bodyEs"] = "$authorNameEs ha publicado una reseña de \"$movieTitleEs\""
+        notifData["bodyEn"] = "$authorNameEn posted a review of \"$movieTitleEn\""
+        notifData["senderUid"] = senderUid
+        notifData["senderName"] = authorNameEs
+        notifData["targetUserIds"] = emptyList<String>()
+        notifData["isGlobal"] = true
+        notifData["movieId"] = review.movieId
+        notifData["createdAt"] = System.currentTimeMillis()
+
+        PushNotificationClient.sendNotification(notifData)
     }
 
     fun updateReview(review: Review, callback: TaskCompletionCallback<Review>) {
         firebaseFirestore.collection("reviews").document(review.id!!).set(review)
-            .addOnSuccessListener { callback.onComplete(review, null) }
+            .addOnSuccessListener {
+                notifyReviewUpdated(review)
+                callback.onComplete(review, null)
+            }
             .addOnFailureListener { e -> callback.onComplete(null, Exception("Error al actualizar reseña", e)) }
+    }
+
+    private fun notifyReviewUpdated(review: Review) {
+        val movieTitleEs = review.movieTitle ?: "una película"
+        val movieTitleEn = review.movieTitle ?: "a movie"
+        val authorNameEs = review.userName ?: "Un usuario"
+        val authorNameEn = review.userName ?: "A user"
+        val senderUid = review.userId ?: getCurrentUserUID()
+
+        val notifData = HashMap<String, Any?>()
+        notifData["type"] = "REVIEW_UPDATED"
+        notifData["title"] = "Reseña actualizada en DDFilms"
+        notifData["body"] = "$authorNameEs ha actualizado su reseña de \"$movieTitleEs\""
+        notifData["titleEs"] = "Reseña actualizada en DDFilms"
+        notifData["titleEn"] = "Review updated on DDFilms"
+        notifData["bodyEs"] = "$authorNameEs ha actualizado su reseña de \"$movieTitleEs\""
+        notifData["bodyEn"] = "$authorNameEn updated their review of \"$movieTitleEn\""
+        notifData["senderUid"] = senderUid
+        notifData["senderName"] = authorNameEs
+        notifData["targetUserIds"] = emptyList<String>()
+        notifData["isGlobal"] = true
+        notifData["movieId"] = review.movieId
+        notifData["createdAt"] = System.currentTimeMillis()
+
+        PushNotificationClient.sendNotification(notifData)
     }
 
     fun deleteReview(reviewId: String, callback: TaskCompletionCallback<Boolean>) {
         firebaseFirestore.collection("reviews").document(reviewId).delete()
             .addOnSuccessListener { callback.onComplete(true, null) }
             .addOnFailureListener { e -> callback.onComplete(null, Exception("Error al borrar la reseña", e)) }
+    }
+
+    fun reportReview(
+        reviewId: String,
+        authorUid: String,
+        reason: String?,
+        callback: TaskCompletionCallback<Boolean>
+    ) {
+        val reporterUid = firebaseAuth.currentUser?.uid
+        if (reporterUid.isNullOrBlank()) {
+            callback.onComplete(null, Exception("Usuario no autenticado"))
+            return
+        }
+        val payload = try {
+            ReviewReport.buildReportPayload(
+                reporterUid = reporterUid,
+                reviewId = reviewId,
+                authorUid = authorUid,
+                reason = reason,
+                timestamp = FieldValue.serverTimestamp()
+            )
+        } catch (e: IllegalArgumentException) {
+            callback.onComplete(null, e)
+            return
+        }
+
+        firebaseFirestore.collection(ReviewReport.COLLECTION_REPORTS).add(payload)
+            .addOnSuccessListener { callback.onComplete(true, null) }
+            .addOnFailureListener { e -> callback.onComplete(null, e) }
     }
 
     fun getReviews(movieId: Int, callback: TaskCompletionCallback<List<Review>>) {
@@ -462,7 +721,10 @@ class FirebaseManager {
             .addOnSuccessListener { querySnapshot ->
                 val reviews = ArrayList<Review>()
                 for (document in querySnapshot.documents) {
-                    document.toObject(Review::class.java)?.let { reviews.add(it) }
+                    document.toObject(Review::class.java)?.let {
+                        if (it.id == null) it.id = document.id
+                        reviews.add(it)
+                    }
                 }
                 callback.onComplete(reviews, null)
             }
@@ -474,7 +736,10 @@ class FirebaseManager {
             .addOnSuccessListener { querySnapshot ->
                 val reviews = ArrayList<Review>()
                 for (document in querySnapshot.documents) {
-                    document.toObject(Review::class.java)?.let { reviews.add(it) }
+                    document.toObject(Review::class.java)?.let {
+                        if (it.id == null) it.id = document.id
+                        reviews.add(it)
+                    }
                 }
                 callback.onComplete(reviews, null)
             }
