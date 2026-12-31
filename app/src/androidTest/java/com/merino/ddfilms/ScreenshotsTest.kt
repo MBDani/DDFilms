@@ -124,31 +124,41 @@ class ScreenshotsTest {
             clickBottomNav("lists")
             waitFor("pantalla de listas", 30_000) { onLists() }
             waitFor("listas cargadas", 45_000) {
-                findTextExactCI("Favoritas") != null ||
+                findTextExactCI("DDFilms") != null ||
                     findTextContainsCI("haven't created any lists") != null ||
                     findTextContainsCI("no has creado listas") != null ||
                     findTextExactCI("Create list") != null ||
                     findTextExactCI("Crear lista") != null
             }
-            if (!scrollFindText("Favoritas", maxSwipes = 4)) {
-                createFavoritasList()
+            if (!scrollFindText("DDFilms", maxSwipes = 4)) {
+                createDDFilmsList()
             }
+            // Primero llenar la lista con populares: así la captura de
+            // listas ya muestra «DDFilms» con películas, no vacía.
+            enterDDFilms()
+            var count = currentMovieCount()
+            log("lista DDFilms: $count películas al entrar")
+            var rounds = 0
+            while (count < 6 && rounds < 2) {
+                rounds++
+                addMoviesFromList(6 - count)
+                count = currentMovieCount()
+                log("lista DDFilms: $count películas tras ronda $rounds de añadir")
+            }
+            assertTrue(
+                "La lista quedó con $count películas (objetivo 6, mínimo 3)",
+                count >= 3
+            )
+            backToLists()
             scrollToTop()
             sleep(2_500)
             screenshot("05-listas.png")
         }
 
         step("06-lista-detalle") {
-            enterFavoritas()
-            var count = currentMovieCount()
-            log("lista Favoritas: $count películas al entrar")
-            var rounds = 0
-            while (count < 6 && rounds < 2) {
-                rounds++
-                addMoviesFromList(6 - count)
-                count = currentMovieCount()
-                log("lista Favoritas: $count películas tras ronda $rounds de añadir")
-            }
+            enterDDFilms()
+            val count = currentMovieCount()
+            log("lista DDFilms: $count películas en la captura de detalle")
             assertTrue(
                 "La lista quedó con $count películas (objetivo 6, mínimo 3)",
                 count >= 3
@@ -440,8 +450,8 @@ class ScreenshotsTest {
         throw AssertionError("La búsqueda «Dune» no devolvió resultados")
     }
 
-    private fun createFavoritasList() {
-        log("creando lista Favoritas")
+    private fun createDDFilmsList() {
+        log("creando lista DDFilms")
         clickSmart(
             desc = "botón crear lista",
             texts = listOf("Create list", "Crear lista", "NEW LIST", "NUEVA LISTA"),
@@ -454,16 +464,16 @@ class ScreenshotsTest {
                 findTextExactCI("Crear nueva lista") != null
         }
         // Sin pulsar el campo para no abrir teclado sobre el botón.
-        setFieldText("list_name_input", "Favoritas")
-        if (fieldLength("list_name_input") != "Favoritas".length) {
+        setFieldText("list_name_input", "DDFilms")
+        if (fieldLength("list_name_input") != "DDFilms".length) {
             findId("list_name_input")?.click()
             sleep(500)
-            setFieldText("list_name_input", "Favoritas")
+            setFieldText("list_name_input", "DDFilms")
             hideKeyboardIfShown()
         }
         assertTrue(
             "El nombre de lista no se rellenó",
-            fieldLength("list_name_input") == "Favoritas".length
+            fieldLength("list_name_input") == "DDFilms".length
         )
         clickSmart(
             desc = "botón crear del diálogo",
@@ -476,15 +486,15 @@ class ScreenshotsTest {
         var dialogRetried = false
         while (System.currentTimeMillis() < deadline) {
             dismissDialogs()
-            if (findTextExactCI("Favoritas") != null) {
-                log("lista Favoritas creada y visible")
+            if (findTextExactCI("DDFilms") != null) {
+                log("lista DDFilms creada y visible")
                 return
             }
             if (findId("list_name_input") != null && !dialogRetried) {
                 dialogRetried = true
                 log("diálogo crear lista sigue abierto, reintentando")
                 diag("crear-lista-dialogo-sigue")
-                setFieldText("list_name_input", "Favoritas")
+                setFieldText("list_name_input", "DDFilms")
                 clickSmart(
                     desc = "botón crear (reintento)",
                     ids = listOf("create_button"),
@@ -494,23 +504,49 @@ class ScreenshotsTest {
             }
             sleep(1_200)
         }
-        if (scrollFindText("Favoritas", maxSwipes = 4)) return
+        if (scrollFindText("DDFilms", maxSwipes = 4)) return
         diag("crear-lista-fallo")
-        throw AssertionError("La lista Favoritas no apareció tras crearla")
+        throw AssertionError("La lista DDFilms no apareció tras crearla")
     }
 
-    private fun enterFavoritas() {
-        if (!scrollFindText("Favoritas", maxSwipes = 4)) {
-            diag("favoritas-no-visible")
-            throw AssertionError("«Favoritas» no visible en Listas")
+    private fun enterDDFilms() {
+        if (!scrollFindText("DDFilms", maxSwipes = 4)) {
+            diag("ddfilms-no-visible")
+            throw AssertionError("«DDFilms» no visible en Listas")
         }
         clickSmart(
-            desc = "tarjeta Favoritas",
-            texts = listOf("Favoritas"),
+            desc = "tarjeta DDFilms",
+            texts = listOf("DDFilms"),
             timeoutMs = 10_000
         )
-        waitFor("detalle de la lista Favoritas", 30_000) { onListDetail() }
+        waitFor("detalle de la lista DDFilms", 30_000) { onListDetail() }
         sleep(2_500)
+    }
+
+    /** Vuelta del detalle de la lista a «My Movie Lists». */
+    private fun backToLists() {
+        for (attempt in 1..4) {
+            if (onLists() && !onListDetail() &&
+                findTextExactCI("DDFilms") != null
+            ) {
+                log("de vuelta en listas (intento $attempt)")
+                return
+            }
+            log("volver a listas: intento $attempt")
+            if (attempt == 3) {
+                device.click(
+                    (device.displayWidth * 0.07).toInt(),
+                    (device.displayHeight * 0.06).toInt()
+                )
+            } else {
+                device.pressBack()
+            }
+            sleep(3_000)
+            dismissDialogs()
+        }
+        waitFor("vuelta a listas", 25_000) {
+            onLists() && !onListDetail()
+        }
     }
 
     /** Desde el detalle de lista: «+ Add movies» y añadir populares. */
@@ -544,7 +580,7 @@ class ScreenshotsTest {
         findTextContainsCI("Añadiendo películas") != null
 
     /**
-     * Vuelta desde «Añadiendo películas a Favoritas» al detalle de la
+     * Vuelta desde «Añadiendo películas a DDFilms» al detalle de la
      * lista (run #12: un solo Back no bastó / no se verificó bien).
      * Hasta 4 intentos: Back, flecha de toolbar por coordenadas y Back
      * de nuevo, verificando en cada uno que ya no estamos en modo
