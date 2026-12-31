@@ -31,6 +31,7 @@
         <activity android:name="com.merino.ddfilms.ui.auth.ForgotPasswordActivity" />
         <activity android:name="com.merino.ddfilms.ui.MainActivity" />
         <activity android:name="com.merino.ddfilms.ui.MovieDetailActivity" />
+        <activity android:name="com.merino.ddfilms.ui.ActorDetailActivity" />
         <activity android:name="com.merino.ddfilms.ui.MovieListActivity" />
         <activity android:name="com.merino.ddfilms.ui.EditListActivity" />
         <activity android:name="com.merino.ddfilms.ui.SearchActivity" />
