@@ -55,8 +55,6 @@ class DiaryFragment : Fragment(), FabHost, ShowsFab {
         container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View {
-        loadMoviesFromList()
-
         return ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {

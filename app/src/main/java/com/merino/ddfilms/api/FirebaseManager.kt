@@ -30,9 +30,16 @@ import java.util.Date
 
 class FirebaseManager {
 
+    data class UserProfileData(
+        val userName: String?,
+        val email: String?,
+        val profileImageUrl: String?
+    )
+
     private val firebaseAuth: FirebaseAuth = FirebaseAuth.getInstance()
     private val firebaseFirestore: FirebaseFirestore = FirebaseFirestore.getInstance()
     private val firebaseRemoteConfig: FirebaseRemoteConfig = FirebaseRemoteConfig.getInstance()
+    private val userProfileImageCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     fun logoutUser(context: Context) {
         firebaseAuth.signOut()
@@ -774,11 +781,53 @@ class FirebaseManager {
             .addOnFailureListener { callback.onComplete(null, Exception("Error al añadir dislike a la lista")) }
     }
 
-    fun getUserProfileImageUrl(uid: String, callback: TaskCompletionCallback<String>) {
+    fun getUserProfileData(uid: String, callback: TaskCompletionCallback<UserProfileData>) {
         firebaseFirestore.collection("users").document(uid).get()
             .addOnSuccessListener { documentSnapshot ->
                 if (documentSnapshot.exists()) {
-                    callback.onComplete(documentSnapshot.getString("userProfileImageUrl"), null)
+                    val profileImageUrl = documentSnapshot.getString("userProfileImageUrl")
+                    if (!profileImageUrl.isNullOrBlank()) {
+                        userProfileImageCache[uid] = profileImageUrl
+                    }
+                    callback.onComplete(
+                        UserProfileData(
+                            userName = documentSnapshot.getString("user"),
+                            email = documentSnapshot.getString("email"),
+                            profileImageUrl = profileImageUrl
+                        ),
+                        null
+                    )
+                } else {
+                    callback.onComplete(null, Exception("Documento no encontrado"))
+                }
+            }
+            .addOnFailureListener { e -> callback.onComplete(null, e) }
+    }
+
+    fun getUserReviewsCount(uid: String, callback: TaskCompletionCallback<Int>) {
+        firebaseFirestore.collection("reviews")
+            .whereEqualTo("userId", uid)
+            .count()
+            .get(com.google.firebase.firestore.AggregateSource.SERVER)
+            .addOnSuccessListener { snapshot ->
+                callback.onComplete(snapshot.count.toInt(), null)
+            }
+            .addOnFailureListener { e -> callback.onComplete(null, e) }
+    }
+
+    fun getUserProfileImageUrl(uid: String, callback: TaskCompletionCallback<String>) {
+        userProfileImageCache[uid]?.let { cached ->
+            callback.onComplete(cached, null)
+            return
+        }
+        firebaseFirestore.collection("users").document(uid).get()
+            .addOnSuccessListener { documentSnapshot ->
+                if (documentSnapshot.exists()) {
+                    val url = documentSnapshot.getString("userProfileImageUrl")
+                    if (!url.isNullOrBlank()) {
+                        userProfileImageCache[uid] = url
+                    }
+                    callback.onComplete(url, null)
                 } else {
                     callback.onComplete(null, null)
                 }
@@ -845,7 +894,10 @@ class FirebaseManager {
                     }
                     null
                 }
-                .addOnSuccessListener { callback.onComplete(true, null) }
+                .addOnSuccessListener {
+                    userProfileImageCache[userId] = imagePath
+                    callback.onComplete(true, null)
+                }
                 .addOnFailureListener { e -> callback.onComplete(null, e) }
             }
             .addOnFailureListener { e -> callback.onComplete(null, e) }

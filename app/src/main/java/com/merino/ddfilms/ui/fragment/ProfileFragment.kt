@@ -224,21 +224,11 @@ class ProfileFragment : Fragment() {
     private fun loadUserData() {
         val uid = firebaseManager.getCurrentUserUID() ?: return
 
-        firebaseManager.getUserName(uid) { userName, _ ->
-            if (userName != null) {
-                profileNameState.value = userName
-            }
-        }
-
-        firebaseManager.getUserMail(uid) { userEmail, _ ->
-            if (userEmail != null) {
-                profileEmailState.value = userEmail
-            }
-        }
-
-        firebaseManager.getUserProfileImageUrl(uid) { url, _ ->
-            if (url != null) {
-                currentProfileImageUrlState.value = url
+        firebaseManager.getUserProfileData(uid) { profile, _ ->
+            if (profile != null) {
+                profile.userName?.let { profileNameState.value = it }
+                profile.email?.let { profileEmailState.value = it }
+                profile.profileImageUrl?.let { currentProfileImageUrlState.value = it }
             }
         }
 
@@ -250,8 +240,10 @@ class ProfileFragment : Fragment() {
             diaryCountState.intValue = movies?.size ?: 0
         }
 
-        firebaseManager.getAllReviews { reviews, _ ->
-            reviewsCountState.intValue = reviews?.filter { it.userId == uid }?.size ?: 0
+        firebaseManager.getUserReviewsCount(uid) { count, _ ->
+            if (count != null) {
+                reviewsCountState.intValue = count
+            }
         }
     }
 

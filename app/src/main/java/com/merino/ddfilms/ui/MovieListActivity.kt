@@ -67,6 +67,7 @@ class MovieListActivity : AppCompatActivity() {
     private var listID: String? = null
     private var listNameState = mutableStateOf("")
     private var userID: String? = null
+    private var skipNextOnResumeReload = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -182,11 +183,16 @@ class MovieListActivity : AppCompatActivity() {
             }
         }
 
+        skipNextOnResumeReload = true
         loadMoviesFromList()
     }
 
     override fun onResume() {
         super.onResume()
+        if (skipNextOnResumeReload) {
+            skipNextOnResumeReload = false
+            return
+        }
         loadMoviesFromList(showLoading = false)
     }
 
@@ -252,7 +258,6 @@ class MovieListActivity : AppCompatActivity() {
                                 }
 
                                 anyUpdated = true
-                                movieListState.value = movieListState.value.toList()
 
                                 // If this language has no overview on TMDB, try alternate language as fallback so description is never empty
                                 if (fetchedOverview == null && movie.overview.isNullOrBlank()) {
@@ -275,6 +280,7 @@ class MovieListActivity : AppCompatActivity() {
                             }
                             remainingCalls--
                             if (remainingCalls <= 0 && anyUpdated) {
+                                movieListState.value = movieListState.value.toList()
                                 firebaseManager.updateMovieListMovies(listID, MOVIE_LIST, MovieDateUtils.sortMoviesForStorage(movieListState.value))
                             }
                         }
@@ -282,6 +288,7 @@ class MovieListActivity : AppCompatActivity() {
                         override fun onFailure(call: Call<MovieDetails>, t: Throwable) {
                             remainingCalls--
                             if (remainingCalls <= 0 && anyUpdated) {
+                                movieListState.value = movieListState.value.toList()
                                 firebaseManager.updateMovieListMovies(listID, MOVIE_LIST, MovieDateUtils.sortMoviesForStorage(movieListState.value))
                             }
                         }

@@ -80,10 +80,10 @@ class MainActivity : AppCompatActivity(), ActivityFabController {
         bottomNavigation.setOnItemSelectedListener { item ->
             supportFragmentManager.popBackStack(null, FragmentManager.POP_BACK_STACK_INCLUSIVE)
             when (item.itemId) {
-                R.id.nav_popular -> loadFragment(PopularFragment())
-                R.id.nav_search -> loadFragment(SearchFragment())
-                R.id.nav_lists -> loadFragment(ListsFragment())
-                R.id.nav_profile -> loadFragment(ProfileFragment())
+                R.id.nav_popular -> switchTab(TAG_POPULAR) { PopularFragment() }
+                R.id.nav_search -> switchTab(TAG_SEARCH) { SearchFragment() }
+                R.id.nav_lists -> switchTab(TAG_LISTS) { ListsFragment() }
+                R.id.nav_profile -> switchTab(TAG_PROFILE) { ProfileFragment() }
             }
             true
         }
@@ -100,24 +100,29 @@ class MainActivity : AppCompatActivity(), ActivityFabController {
 
         activityFab = findViewById(R.id.activity_fab_add)
         activityFab.setOnClickListener {
-            val current = supportFragmentManager.findFragmentById(R.id.nav_host_fragment)
+            val current = getActiveFragment()
             if (current is FabHost) {
                 current.onFabClicked()
             }
+        }
+
+        supportFragmentManager.addOnBackStackChangedListener {
+            getActiveFragment()?.let { updateFabVisibility(it) }
         }
 
         supportFragmentManager.registerFragmentLifecycleCallbacks(
             object : FragmentManager.FragmentLifecycleCallbacks() {
                 override fun onFragmentResumed(fm: FragmentManager, f: Fragment) {
                     super.onFragmentResumed(fm, f)
-                    updateFabVisibility(f)
+                    if (!f.isHidden) {
+                        updateFabVisibility(f)
+                    }
                 }
             }, false
         )
 
         if (savedInstanceState == null) {
             bottomNavigation.selectedItemId = R.id.nav_popular
-            loadFragment(PopularFragment())
         }
 
         val prefs = getSharedPreferences("Preferences", MODE_PRIVATE)
@@ -156,18 +161,58 @@ class MainActivity : AppCompatActivity(), ActivityFabController {
             .show()
     }
 
-    fun loadFragment(fragment: Fragment, addToBackStack: Boolean = false) {
-        val transaction = supportFragmentManager.beginTransaction()
-            .replace(R.id.nav_host_fragment, fragment)
-        if (addToBackStack) {
-            transaction.addToBackStack(null)
+    private fun getActiveFragment(): Fragment? {
+        return supportFragmentManager.fragments.lastOrNull { it.isAdded && !it.isHidden }
+            ?: supportFragmentManager.findFragmentById(R.id.nav_host_fragment)
+    }
+
+    private fun switchTab(tag: String, factory: () -> Fragment) {
+        val fm = supportFragmentManager
+        val transaction = fm.beginTransaction()
+        var target = fm.findFragmentByTag(tag)
+
+        for (fragment in fm.fragments) {
+            if (fragment !== target && fragment.isAdded && !fragment.isHidden) {
+                transaction.hide(fragment)
+            }
         }
+
+        if (target == null) {
+            target = factory()
+            transaction.add(R.id.nav_host_fragment, target, tag)
+        } else {
+            transaction.show(target)
+        }
+
         transaction.commit()
+        updateFabVisibility(target)
+    }
 
-        supportFragmentManager.executePendingTransactions()
+    fun loadFragment(fragment: Fragment, addToBackStack: Boolean = false) {
+        val fm = supportFragmentManager
+        val transaction = fm.beginTransaction()
 
-        val current = supportFragmentManager.findFragmentById(R.id.nav_host_fragment)
-        if (current != null) updateFabVisibility(current)
+        if (addToBackStack) {
+            for (existing in fm.fragments) {
+                if (existing.isAdded && !existing.isHidden) {
+                    transaction.hide(existing)
+                }
+            }
+            transaction.add(R.id.nav_host_fragment, fragment)
+            transaction.addToBackStack(null)
+        } else {
+            transaction.replace(R.id.nav_host_fragment, fragment)
+        }
+
+        transaction.commit()
+        updateFabVisibility(fragment)
+    }
+
+    companion object {
+        private const val TAG_POPULAR = "tab_popular"
+        private const val TAG_SEARCH = "tab_search"
+        private const val TAG_LISTS = "tab_lists"
+        private const val TAG_PROFILE = "tab_profile"
     }
 
     private fun updateFabVisibility(fragment: Fragment) {

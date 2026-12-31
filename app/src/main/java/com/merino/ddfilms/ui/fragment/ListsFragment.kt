@@ -60,8 +60,6 @@ class ListsFragment : Fragment() {
         container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View {
-        resetPaginationAndLoad()
-
         return ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
@@ -395,15 +393,15 @@ fun MovieListCard(
                     horizontalArrangement = Arrangement.spacedBy((-8).dp)
                 ) {
                     userIDs.take(4).forEachIndexed { i, uid ->
-                        var avatarUrl by remember { mutableStateOf<String?>(null) }
+                        val denormalizedUrl = denormalizedAvatars.getOrNull(i)?.takeIf { it.isNotBlank() }
+                        var avatarUrl by remember(uid, denormalizedUrl) { mutableStateOf(denormalizedUrl) }
 
-                        LaunchedEffect(uid) {
-                            if (i < denormalizedAvatars.size) {
-                                avatarUrl = denormalizedAvatars[i]
-                            }
-                            FirebaseManager.getInstance().getUserProfileImageUrl(uid) { liveUrl, _ ->
-                                if (liveUrl != null) {
-                                    avatarUrl = liveUrl
+                        LaunchedEffect(uid, denormalizedUrl) {
+                            if (denormalizedUrl == null) {
+                                FirebaseManager.getInstance().getUserProfileImageUrl(uid) { liveUrl, _ ->
+                                    if (!liveUrl.isNullOrBlank()) {
+                                        avatarUrl = liveUrl
+                                    }
                                 }
                             }
                         }
