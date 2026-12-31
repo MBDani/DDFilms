@@ -300,12 +300,62 @@ class ScreenshotsTest {
         )
 
     /**
+     * Descarta el diálogo de permiso del sistema (POST_NOTIFICATIONS) si
+     * está visible. Preferencia: denegar; si solo aparece permitir, se
+     * permite para no quedar bloqueado. También por id del controlador
+     * de permisos, por si el texto no se localiza.
+     */
+    private fun dismissSystemPermissionDialog(): Boolean {
+        for (controller in listOf(
+            "com.android.permissioncontroller",
+            "com.google.android.permissioncontroller"
+        )) {
+            for (id in listOf("permission_deny_button", "permission_deny_and_dont_ask_again_button")) {
+                device.findObject(By.res(controller, id))?.let {
+                    Log.i("ScreenshotsTest", "permiso sistema: pulso $id")
+                    it.click(); sleep(1_000)
+                    return true
+                }
+            }
+        }
+        for (t in listOf("Don't allow", "Don’t allow", "No permitir", "Denegar")) {
+            findTextIgnoreCase(t)?.let {
+                Log.i("ScreenshotsTest", "permiso sistema: pulso $t")
+                it.click(); sleep(1_000)
+                return true
+            }
+        }
+        for (controller in listOf(
+            "com.android.permissioncontroller",
+            "com.google.android.permissioncontroller"
+        )) {
+            device.findObject(By.res(controller, "permission_allow_button"))?.let {
+                Log.i("ScreenshotsTest", "permiso sistema: pulso permission_allow_button")
+                it.click(); sleep(1_000)
+                return true
+            }
+        }
+        for (t in listOf("Allow", "Permitir")) {
+            findTextIgnoreCase(t)?.let {
+                Log.i("ScreenshotsTest", "permiso sistema: pulso $t")
+                it.click(); sleep(1_000)
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
      * Descarta el diálogo «Enable Notifications» si está visible.
-     * Preferencia: NOT NOW / Ahora no en cualquier capitalización; solo si
-     * no aparece y el diálogo sigue presente, ENABLE / Activar.
+     * Preferencia: NOT NOW / Ahora no en cualquier capitalización. Si el
+     * texto de NOT NOW no se localiza pero ENABLE sí (run #9), se pulsa
+     * por coordenadas el botón izquierdo del diálogo, a la misma altura
+     * que ENABLE y desplazado a su izquierda. Solo como último recurso
+     * se pulsa ENABLE y se descarta el permiso del sistema que salga.
      * Devuelve true si pulsó algo.
      */
     private fun dismissNotificationDialog(): Boolean {
+        if (dismissSystemPermissionDialog()) return true
         for (t in listOf("NOT NOW", "Not Now", "Ahora no", "AHORA NO")) {
             findTextIgnoreCase(t)?.let {
                 Log.i("ScreenshotsTest", "diálogo notificaciones: pulso $t")
@@ -313,24 +363,55 @@ class ScreenshotsTest {
                 return true
             }
         }
-        val dialogVisible =
-            findTextIgnoreCase("Enable Notifications") != null ||
-                findTextIgnoreCase("Activar notificaciones") != null
-        if (dialogVisible) {
-            for (t in listOf("ENABLE", "Enable", "Activar", "ACTIVAR")) {
-                findTextIgnoreCase(t)?.let {
-                    Log.i("ScreenshotsTest", "diálogo notificaciones sin NOT NOW: pulso $t")
-                    it.click(); sleep(1_500)
-                    // Permiso del sistema tras ENABLE: denegar para seguir.
-                    for (d in listOf("Don't allow", "No permitir", "Denegar")) {
-                        findTextIgnoreCase(d)?.let { btn ->
-                            Log.i("ScreenshotsTest", "permiso sistema: pulso $d")
-                            btn.click(); sleep(1_000)
-                        }
-                    }
+        val dialogTitle = findTextIgnoreCase("Enable Notifications")
+            ?: findTextIgnoreCase("Activar notificaciones")
+        if (dialogTitle != null) {
+            val enable = listOf("ENABLE", "Enable", "Activar", "ACTIVAR")
+                .firstNotNullOfOrNull { findTextIgnoreCase(it) }
+            if (enable != null) {
+                // NOT NOW está a la izquierda de ENABLE, misma fila:
+                // en la captura del run #8, ~20 % del ancho de pantalla
+                // a la izquierda del centro de ENABLE.
+                val b = enable.visibleBounds
+                val x = (b.centerX() - device.displayWidth * 0.20).toInt()
+                    .coerceIn(10, device.displayWidth - 10)
+                val y = b.centerY()
+                Log.i(
+                    "ScreenshotsTest",
+                    "diálogo notificaciones sin NOT NOW localizable: " +
+                        "pulso coordenadas ($x,$y), ENABLE en $b"
+                )
+                device.click(x, y)
+                sleep(1_500)
+                if (findTextIgnoreCase("Enable Notifications") == null &&
+                    findTextIgnoreCase("Activar notificaciones") == null
+                ) {
+                    Log.i("ScreenshotsTest", "diálogo notificaciones descartado por coordenadas")
                     return true
                 }
+                Log.w("ScreenshotsTest", "diálogo sigue tras coordenadas, pulso ENABLE")
+                enable.click()
+                // El permiso del sistema puede tardar en salir: esperar
+                // unos segundos descartándolo en cuanto aparezca.
+                val deadline = System.currentTimeMillis() + 6_000
+                while (System.currentTimeMillis() < deadline) {
+                    if (dismissSystemPermissionDialog()) break
+                    sleep(600)
+                }
+                return true
             }
+            // Diálogo presente sin ningún botón localizable: pulsar la
+            // zona inferior izquierda del diálogo según el título.
+            val tb = dialogTitle.visibleBounds
+            val x = (device.displayWidth * 0.59).toInt()
+            val y = tb.bottom + (device.displayHeight * 0.09).toInt()
+            Log.i(
+                "ScreenshotsTest",
+                "diálogo notificaciones sin botones: pulso coordenadas ($x,$y), título en $tb"
+            )
+            device.click(x, y)
+            sleep(1_500)
+            return true
         }
         return false
     }
