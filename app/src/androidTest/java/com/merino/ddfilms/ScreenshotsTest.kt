@@ -116,7 +116,7 @@ class ScreenshotsTest {
         }
 
         step("04-buscar") {
-            clickBottomNav("search")
+            goToSearch()
             waitFor("pantalla de búsqueda", 30_000) { onSearch() }
             waitFor("resultados iniciales o vacío en búsqueda", 45_000) {
                 findTextContainsCI("películas encontradas") != null ||
@@ -439,6 +439,50 @@ class ScreenshotsTest {
             sleep(2_500)
         }
         waitFor("vuelta a inicio desde detalle", 20_000) { onHome() && !onDetail() }
+    }
+
+
+    /**
+     * Ir a Search tras volver del actor (run #22: el tap a nav_search no
+     * abrió Search). Asegura barra inferior visible, reintenta el tap
+     * hasta 3 veces verificando el campo de búsqueda y, si sigue en
+     * detalle/actor, retrocede antes de reintentar.
+     */
+    private fun goToSearch() {
+        repeat(3) { attempt ->
+            dismissDialogs()
+            if (onSearch()) return
+            val navDeadline = System.currentTimeMillis() + 15_000
+            while (findId("bottom_navigation") == null &&
+                findId("nav_search") == null &&
+                System.currentTimeMillis() < navDeadline
+            ) {
+                dismissDialogs()
+                sleep(700)
+            }
+            log(
+                "goToSearch intento ${attempt + 1}: nav=" +
+                    "${findId("bottom_navigation") != null} " +
+                    "detalle=${onDetail()} home=${onHome()}"
+            )
+            diag("buscar-intento-${attempt + 1}")
+            if (findId("nav_search") == null && onDetail()) {
+                device.pressBack()
+                sleep(2_500)
+            }
+            clickBottomNav("search")
+            val deadline = System.currentTimeMillis() + 12_000
+            while (System.currentTimeMillis() < deadline) {
+                dismissDialogs()
+                if (onSearch()) {
+                    log("Search abierta en intento ${attempt + 1}")
+                    return
+                }
+                sleep(700)
+            }
+            diag("buscar-fallo-intento-${attempt + 1}")
+        }
+        throw AssertionError("No se abrió Search tras 3 intentos")
     }
 
     private fun searchDune() {
