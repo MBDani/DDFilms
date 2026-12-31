@@ -2,8 +2,10 @@ package com.merino.ddfilms.ui.fragment
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -11,7 +13,9 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -31,18 +35,26 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import coil.compose.AsyncImage
+import com.google.firebase.auth.FirebaseAuth
+import com.merino.ddfilms.BuildConfig
 import com.merino.ddfilms.DDFilmsApplication
 import com.merino.ddfilms.R
+import com.merino.ddfilms.account.AccountDeletionResult
+import com.merino.ddfilms.account.DeletionStep
+import com.merino.ddfilms.account.FirebaseAccountDeletionGateway
 import com.merino.ddfilms.api.FirebaseManager
 import com.merino.ddfilms.ui.MainActivity
+import com.merino.ddfilms.ui.components.DeleteAccountBottomSheet
 import com.merino.ddfilms.ui.theme.CinematicTheme
 import com.merino.ddfilms.utils.StringUtils.DIARY_LIST
 import com.merino.ddfilms.utils.StringUtils.WATCH_LIST
+import com.merino.ddfilms.utils.Utils.showMessage
 
 class ProfileFragment : Fragment() {
 
@@ -59,6 +71,12 @@ class ProfileFragment : Fragment() {
     private val watchlistCountState = mutableIntStateOf(0)
     private val diaryCountState = mutableIntStateOf(0)
     private val reviewsCountState = mutableIntStateOf(0)
+
+    private val showDeleteAccountSheetState = mutableStateOf(false)
+    private val isDeletingAccountState = mutableStateOf(false)
+    private val deleteAccountErrorState = mutableStateOf<String?>(null)
+
+    private val accountDeletionCoordinator = FirebaseAccountDeletionGateway.createCoordinator()
 
     private lateinit var requestPermissionLauncher: ActivityResultLauncher<String>
 
@@ -157,8 +175,34 @@ class ProfileFragment : Fragment() {
                         },
                         onLogoutClick = {
                             (activity as? MainActivity)?.showLogoutConfirmationDialog()
+                        },
+                        onPrivacyPolicyClick = {
+                            openExternalUrl(getString(R.string.privacy_policy_url))
+                        },
+                        onTmdbClick = {
+                            openExternalUrl(getString(R.string.tmdb_website_url))
+                        },
+                        onDeleteAccountClick = {
+                            deleteAccountErrorState.value = null
+                            showDeleteAccountSheetState.value = true
                         }
                     )
+
+                    if (showDeleteAccountSheetState.value) {
+                        DeleteAccountBottomSheet(
+                            isDeleting = isDeletingAccountState.value,
+                            errorMessage = deleteAccountErrorState.value,
+                            onDismiss = {
+                                if (!isDeletingAccountState.value) {
+                                    showDeleteAccountSheetState.value = false
+                                    deleteAccountErrorState.value = null
+                                }
+                            },
+                            onConfirmDelete = { password ->
+                                performAccountDeletion(password)
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -205,6 +249,57 @@ class ProfileFragment : Fragment() {
             .apply()
         notificationsEnabledState.value = enabled
     }
+
+    private fun openExternalUrl(url: String) {
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            startActivity(intent)
+        } catch (_: Exception) {
+            showMessage(context, getString(R.string.open_link_error))
+        }
+    }
+
+    private fun performAccountDeletion(password: String) {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid
+        if (uid.isNullOrBlank()) {
+            deleteAccountErrorState.value = getString(R.string.delete_account_error_reauth)
+            return
+        }
+        isDeletingAccountState.value = true
+        deleteAccountErrorState.value = null
+
+        accountDeletionCoordinator.deleteAccount(uid, password) { result ->
+            if (!isAdded) return@deleteAccount
+            isDeletingAccountState.value = false
+            when (result) {
+                is AccountDeletionResult.Success -> {
+                    showDeleteAccountSheetState.value = false
+                    deleteAccountErrorState.value = null
+                    showMessage(context, getString(R.string.delete_account_success))
+                    FirebaseAccountDeletionGateway.signOutAndNavigateToLogin(requireContext())
+                }
+                is AccountDeletionResult.Error -> {
+                    deleteAccountErrorState.value = mapDeletionErrorMessage(result)
+                }
+            }
+        }
+    }
+
+    private fun mapDeletionErrorMessage(error: AccountDeletionResult.Error): String {
+        return when (error.step) {
+            DeletionStep.REAUTHENTICATE -> if (error.isInvalidCredentials) {
+                getString(R.string.delete_account_error_invalid_password)
+            } else {
+                getString(R.string.delete_account_error_reauth)
+            }
+            DeletionStep.CLEAN_SHARED_LISTS -> getString(R.string.delete_account_error_lists)
+            DeletionStep.DELETE_REVIEWS -> getString(R.string.delete_account_error_reviews)
+            DeletionStep.DELETE_DIARY -> getString(R.string.delete_account_error_diary)
+            DeletionStep.DELETE_WATCHLIST -> getString(R.string.delete_account_error_watchlist)
+            DeletionStep.DELETE_USER_DOC -> getString(R.string.delete_account_error_profile)
+            DeletionStep.DELETE_AUTH_USER -> getString(R.string.delete_account_error_auth)
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -226,7 +321,10 @@ fun ProfileScreen(
     onWatchlistClick: () -> Unit,
     onDiaryClick: () -> Unit,
     onReviewsClick: () -> Unit,
-    onLogoutClick: () -> Unit
+    onLogoutClick: () -> Unit,
+    onPrivacyPolicyClick: () -> Unit = {},
+    onTmdbClick: () -> Unit = {},
+    onDeleteAccountClick: () -> Unit = {}
 ) {
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -419,7 +517,128 @@ fun ProfileScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(32.dp))
+        Spacer(modifier = Modifier.height(24.dp))
+
+        // Tarjeta "Acerca de" (diseño Stitch)
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = stringResource(R.string.about_section_title),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(bottom = 14.dp)
+                )
+
+                // Fila Versión
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.about_version_label),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(R.string.about_version_value, BuildConfig.VERSION_NAME),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 10.dp),
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                )
+
+                // Fila Política de privacidad
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onPrivacyPolicyClick() }
+                        .padding(vertical = 8.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_shield),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = stringResource(R.string.privacy_policy_label),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_open_in_new),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Bloque de atribución TMDB
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.background.copy(alpha = 0.6f))
+                        .border(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        .clickable { onTmdbClick() }
+                        .padding(14.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color(0xFF1E3A5F)
+                        ) {
+                            Text(
+                                text = "TMDB",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.8.sp
+                                ),
+                                color = Color(0xFF90CEA1),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = stringResource(R.string.tmdb_website_label),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color(0xFF6BB5FF)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = stringResource(R.string.tmdb_attribution_text),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineHeight = 18.sp
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
 
         // Botón Cerrar Sesión
         Button(
@@ -439,6 +658,45 @@ fun ProfileScreen(
             Spacer(modifier = Modifier.width(8.dp))
             Text(text = stringResource(R.string.bt_logout), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
         }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Zona de peligro: Eliminar cuenta
+        OutlinedButton(
+            onClick = onDeleteAccountClick,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
+                contentColor = MaterialTheme.colorScheme.onSurface
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+        ) {
+            Icon(
+                painter = painterResource(id = R.drawable.ic_delete),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.delete_account_button),
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Text(
+            text = stringResource(R.string.delete_account_helper),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 8.dp)
+        )
 
         Spacer(modifier = Modifier.height(24.dp))
     }

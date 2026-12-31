@@ -285,4 +285,34 @@
     <string name="report_review_submit">Enviar denuncia</string>
     <string name="report_review_success">Denuncia enviada. Gracias por ayudarnos.</string>
     <string name="report_review_error">No se pudo enviar la denuncia. Inténtalo de nuevo.</string>
+
+    <!-- About &amp; Legal -->
+    <string name="about_section_title">Acerca de</string>
+    <string name="about_version_label">Versión</string>
+    <string name="about_version_value">Versión %s</string>
+    <string name="privacy_policy_label">Política de privacidad</string>
+    <string name="privacy_policy_url">https://shimmering-puffpuff-0e63fa.netlify.app/privacy</string>
+    <string name="tmdb_attribution_text">This product uses the TMDB API but is not endorsed or certified by TMDB</string>
+    <string name="tmdb_website_label">themoviedb.org</string>
+    <string name="tmdb_website_url">https://www.themoviedb.org/</string>
+    <string name="open_link_error">No se encontró una aplicación para abrir este enlace.</string>
+
+    <!-- Delete Account -->
+    <string name="delete_account_button">Eliminar cuenta</string>
+    <string name="delete_account_helper">Elimina permanentemente tu cuenta y todos tus datos.</string>
+    <string name="delete_account_title">Eliminar cuenta</string>
+    <string name="delete_account_warning">Esta acción es irreversible. Se eliminarán permanentemente tu cuenta, tu perfil, tu diario, tus pendientes, tus reseñas publicadas y tu participación en listas compartidas.</string>
+    <string name="delete_account_confirm_identity">Confirma tu identidad</string>
+    <string name="delete_account_password_hint">Contraseña actual</string>
+    <string name="delete_account_toggle_password">Mostrar u ocultar contraseña</string>
+    <string name="delete_account_confirm_button">Eliminar definitivamente</string>
+    <string name="delete_account_success">Tu cuenta ha sido eliminada correctamente.</string>
+    <string name="delete_account_error_invalid_password">La contraseña introducida no es correcta.</string>
+    <string name="delete_account_error_reauth">No se pudo verificar tu identidad. Inténtalo de nuevo.</string>
+    <string name="delete_account_error_lists">Error al retirar tu cuenta de las listas. Inténtalo de nuevo.</string>
+    <string name="delete_account_error_reviews">Error al borrar tus reseñas. Inténtalo de nuevo.</string>
+    <string name="delete_account_error_diary">Error al borrar tu diario. Inténtalo de nuevo.</string>
+    <string name="delete_account_error_watchlist">Error al borrar tus pendientes. Inténtalo de nuevo.</string>
+    <string name="delete_account_error_profile">Error al borrar los datos de tu perfil. Inténtalo de nuevo.</string>
+    <string name="delete_account_error_auth">Tus datos fueron procesados, pero no se pudo eliminar el acceso de Firebase Auth. Reinténtalo ahora.</string>
 </resources>

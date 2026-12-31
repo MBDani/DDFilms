@@ -285,4 +285,34 @@
     <string name="report_review_submit">Submit report</string>
     <string name="report_review_success">Report submitted. Thank you for your help.</string>
     <string name="report_review_error">Could not submit report. Please try again.</string>
+
+    <!-- About &amp; Legal -->
+    <string name="about_section_title">About</string>
+    <string name="about_version_label">Version</string>
+    <string name="about_version_value">Version %s</string>
+    <string name="privacy_policy_label">Privacy policy</string>
+    <string name="privacy_policy_url">https://shimmering-puffpuff-0e63fa.netlify.app/privacy</string>
+    <string name="tmdb_attribution_text">This product uses the TMDB API but is not endorsed or certified by TMDB</string>
+    <string name="tmdb_website_label">themoviedb.org</string>
+    <string name="tmdb_website_url">https://www.themoviedb.org/</string>
+    <string name="open_link_error">No application found to open this link.</string>
+
+    <!-- Delete Account -->
+    <string name="delete_account_button">Delete account</string>
+    <string name="delete_account_helper">Permanently deletes your account and all your data.</string>
+    <string name="delete_account_title">Delete account</string>
+    <string name="delete_account_warning">This action is irreversible. Your account, profile, diary, watchlist, published reviews, and participation in shared lists will be permanently deleted.</string>
+    <string name="delete_account_confirm_identity">Confirm your identity</string>
+    <string name="delete_account_password_hint">Current password</string>
+    <string name="delete_account_toggle_password">Show or hide password</string>
+    <string name="delete_account_confirm_button">Delete permanently</string>
+    <string name="delete_account_success">Your account has been permanently deleted.</string>
+    <string name="delete_account_error_invalid_password">The password entered is incorrect.</string>
+    <string name="delete_account_error_reauth">Could not verify your identity. Please try again.</string>
+    <string name="delete_account_error_lists">Failed to remove your account from lists. Please try again.</string>
+    <string name="delete_account_error_reviews">Failed to delete your reviews. Please try again.</string>
+    <string name="delete_account_error_diary">Failed to delete your diary. Please try again.</string>
+    <string name="delete_account_error_watchlist">Failed to delete your watchlist. Please try again.</string>
+    <string name="delete_account_error_profile">Failed to delete your profile data. Please try again.</string>
+    <string name="delete_account_error_auth">Your data was processed, but your Firebase Auth account could not be deleted. Please try again now.</string>
 </resources>
