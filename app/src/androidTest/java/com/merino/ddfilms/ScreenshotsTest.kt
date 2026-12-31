@@ -2,9 +2,11 @@ package com.merino.ddfilms
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.graphics.Point
 import android.graphics.Rect
 import android.util.Log
+import android.view.KeyEvent
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -23,6 +25,16 @@ import java.util.regex.Pattern
  * Recorre la app real (Firebase + TMDB) con la cuenta de prueba y guarda
  * capturas PNG para la ficha de Google Play en
  * Android/data/com.merino.ddfilms/files/screenshots.
+ *
+ * Endurecido tras los runs #1-#9: cada paso verifica la pantalla destino,
+ * cada interacción tiene fallback id -> texto (sin distinguir mayúsculas)
+ * -> coordenadas relativas, y cada paso deja diag-<paso>.png/.xml para que
+ * un solo run dé toda la evidencia si algo falla.
+ *
+ * Textos reales auditados en código (la app mezcla idiomas: barra inferior
+ * y strings según locale es/en; varios textos Compose están hardcodeados
+ * en español: «Tendencias de la Semana», «Buscar películas...»,
+ * «Cerrar sesión», «películas encontradas»).
  *
  * Credenciales por argumentos de instrumentación (nunca en el repo):
  *   -e email <email> -e password <password>
@@ -55,87 +67,88 @@ class ScreenshotsTest {
         assertTrue("Falta el argumento de instrumentación 'email'", email.isNotEmpty())
         assertTrue("Falta el argumento de instrumentación 'password'", password.isNotEmpty())
 
-        // NO pm clear desde el test: mata el proceso de instrumentación.
-        // El workflow limpia datos antes de lanzar el test; si aun así hay
-        // sesión previa, se cierra desde la UI para capturar el login.
-        launchApp()
-        Log.i("ScreenshotsTest", "app lanzada")
-        ensureLoggedOut()
+        // NO pm clear desde el test: mata el proceso de instrumentación
+        // (run #4). El workflow limpia datos y concede POST_NOTIFICATIONS
+        // antes de lanzar; el test además pasa sin ese grant descartando
+        // el diálogo de la app y el permiso del sistema.
+        step("01-arranque") {
+            launchApp()
+            ensureLoggedOut()
+            waitFor("pantalla de login", 60_000) { onLogin() }
+            sleep(1_500)
+            screenshot("01-login.png")
+        }
 
-        // 1) Login
-        val emailField = waitForRes("email_edit_text", 60_000)
-        sleep(1_500)
-        screenshot("01-login.png")
+        step("02-populares") {
+            fillLogin(email, password)
+            clickLoginButton()
+            waitForHome(email, password)
+            waitPopularContent()
+            sleep(9_000) // backdrops y pósters de TMDB
+            screenshot("02-populares.png")
+        }
 
-        fillLogin(email, password)
-        clickLoginButton()
-        waitForHome(email, password)
+        step("03-detalle") {
+            openFeaturedDetail()
+            sleep(7_000) // detalle, reparto y reseñas (TMDB + Firestore)
+            screenshot("03-detalle.png")
+            backToHome()
+        }
 
-        // 2) Populares (pantalla inicial tras login). «Tendencias» solo
-        // aparece si TMDB devolvió películas; la barra inferior es el
-        // indicador fiable de que estamos en MainActivity.
-        waitForAnyText(
-            listOf("Tendencias de la Semana", "Favoritas del Público",
-                "No se encontraron películas populares"),
-            45_000
-        )
-        sleep(9_000) // que carguen backdrops y pósters
-        screenshot("02-populares.png")
+        step("04-buscar") {
+            clickBottomNav("search")
+            waitFor("pantalla de búsqueda", 30_000) { onSearch() }
+            waitFor("resultados iniciales o vacío en búsqueda", 45_000) {
+                findTextContainsCI("películas encontradas") != null ||
+                    findTextContainsCI("Sin resultados") != null
+            }
+            searchDune()
+            hideKeyboardIfShown()
+            sleep(4_000) // pósters
+            screenshot("04-buscar.png")
+        }
 
-        // 3) Detalle de la película destacada del carrusel
-        device.click(device.displayWidth / 2, (device.displayHeight * 0.30).toInt())
-        sleep(7_000)
-        screenshot("03-detalle.png")
-        device.pressBack()
-        sleep(2_500)
-
-        // 4) Buscar, con una búsqueda con resultados vistosos
-        clickBottomNav(listOf("Buscar", "Search"))
-        sleep(4_000)
-        val searchField = device.wait(
-            Until.findObject(By.clazz("android.widget.EditText")), 20_000
-        )
-        searchField?.click()
-        sleep(800)
-        searchField?.text = "Dune"
-        sleep(7_000) // debounce + red + pósters
-        device.pressBack() // cerrar teclado sin salir de la pantalla
-        sleep(2_000)
-        screenshot("04-buscar.png")
-
-        // 5) Listas: crear «Favoritas» si no existe
-        clickBottomNav(listOf("Listas", "Lists"))
-        waitForAnyText(listOf("Mis Listas de Cine", "My Movie Lists"), 30_000)
-        sleep(3_000)
-        if (findText("Favoritas") == null) {
-            clickText(listOf("Crear lista", "Create list"), 10_000)
-            waitForRes("list_name_input", 15_000).text = "Favoritas"
-            sleep(600)
-            waitForRes("create_button", 10_000).click()
-            waitForAnyText(listOf("Favoritas"), 30_000)
+        step("05-listas") {
+            clickBottomNav("lists")
+            waitFor("pantalla de listas", 30_000) { onLists() }
+            waitFor("listas cargadas", 45_000) {
+                findTextExactCI("Favoritas") != null ||
+                    findTextContainsCI("haven't created any lists") != null ||
+                    findTextContainsCI("no has creado listas") != null ||
+                    findTextExactCI("Create list") != null ||
+                    findTextExactCI("Crear lista") != null
+            }
+            if (!scrollFindText("Favoritas", maxSwipes = 4)) {
+                createFavoritasList()
+            }
+            scrollToTop()
             sleep(2_500)
+            screenshot("05-listas.png")
         }
-        screenshot("05-listas.png")
 
-        // 6) Entrar en la lista y rellenarla con películas populares
-        clickText(listOf("Favoritas"), 10_000)
-        waitForAnyText(
-            listOf("+ Añadir películas", "+ Add movies", "Sin películas todavía", "No movies yet"),
-            30_000
-        )
-        sleep(2_500)
-
-        val current = currentMovieCount()
-        if (current < 6) {
-            clickText(listOf("+ Añadir películas", "+ Add movies"), 10_000)
-            sleep(7_000) // discover de populares en modo añadir
-            addMovies(6 - current)
-            device.pressBack()
-            sleep(4_000)
+        step("06-lista-favoritas") {
+            enterFavoritas()
+            var count = currentMovieCount()
+            log("lista Favoritas: $count películas al entrar")
+            var rounds = 0
+            while (count < 6 && rounds < 2) {
+                rounds++
+                addMoviesFromList(6 - count)
+                count = currentMovieCount()
+                log("lista Favoritas: $count películas tras ronda $rounds de añadir")
+            }
+            sleep(3_000) // pósters de la lista
+            screenshot("06-lista-favoritas.png")
+            assertTrue(
+                "La lista quedó con $count películas (objetivo 6, mínimo 3)",
+                count >= 3
+            )
         }
-        screenshot("06-lista-favoritas.png")
+        log("capturas completadas")
     }
 
+    // ------------------------------------------------------------------
+    // Pasos
     // ------------------------------------------------------------------
 
     private fun launchApp() {
@@ -144,183 +157,836 @@ class ScreenshotsTest {
         }
         context.startActivity(intent)
         device.wait(Until.hasObject(By.pkg(pkg).depth(0)), 30_000)
+        log("app lanzada")
     }
 
-    /** Si la app arranca ya dentro (sesión previa), cierra sesión por UI. */
+    /**
+     * Si la app arranca ya dentro (sesión previa guardada por
+     * LauncherActivity), cierra sesión por UI: Perfil -> «Cerrar sesión»
+     * (hardcodeado en español) -> confirmación Yes/Sí.
+     */
     private fun ensureLoggedOut() {
-        val deadline = System.currentTimeMillis() + 45_000
-        while (System.currentTimeMillis() < deadline) {
-            dismissNotificationDialog()
-            if (device.findObject(By.res(pkg, "email_edit_text")) != null) {
-                Log.i("ScreenshotsTest", "login visible, sin sesión previa")
-                return
-            }
-            if (findText("Tendencias de la Semana") != null ||
-                findText("Popular") != null
-            ) {
-                Log.i("ScreenshotsTest", "sesión previa, cerrando desde Perfil")
-                clickBottomNav(listOf("Perfil", "Profile"))
-                sleep(2_500)
-                // El botón puede quedar bajo el pliegue: scroll si hace falta.
-                if (findText("Cerrar sesión") == null &&
-                    findText("Log out") == null
-                ) {
-                    device.swipe(
-                        device.displayWidth / 2, (device.displayHeight * 0.75).toInt(),
-                        device.displayWidth / 2, (device.displayHeight * 0.35).toInt(), 25
-                    )
-                    sleep(1_500)
-                }
-                clickText(listOf("Cerrar sesión", "Log out"), 15_000)
-                sleep(1_500)
-                // Diálogo de confirmación: botón positivo.
-                clickTextIfPresent(listOf("Sí", "Yes", "Aceptar", "OK"), 5_000)
-                return
-            }
-            sleep(700)
+        waitFor("login o inicio tras arranque", 75_000) { onLogin() || onHome() }
+        if (onLogin()) {
+            log("login visible, sin sesión previa")
+            return
         }
-        Log.i("ScreenshotsTest", "ensureLoggedOut: estado no reconocido, sigo")
+        log("sesión previa, cerrando desde Perfil")
+        clickBottomNav("profile")
+        waitFor("pantalla de perfil", 20_000) {
+            findTextContainsCI("Cerrar sesión") != null ||
+                findTextContainsCI("Notificaciones") != null ||
+                findTextContainsCI("Apariencia") != null
+        }
+        if (!scrollFindText("Cerrar sesión", maxSwipes = 4) &&
+            !scrollFindText("Log out", maxSwipes = 2)
+        ) {
+            diag("perfil-sin-cerrar-sesion")
+            throw AssertionError("No se encontró «Cerrar sesión» en Perfil")
+        }
+        clickSmart(
+            desc = "botón cerrar sesión",
+            texts = listOf("Cerrar sesión", "Log out"),
+            timeoutMs = 10_000
+        )
+        clickSmart(
+            desc = "confirmación de cierre de sesión",
+            texts = listOf("Yes", "Sí"),
+            timeoutMs = 10_000
+        )
+        waitFor("login tras cerrar sesión", 30_000) { onLogin() }
     }
-
 
     private fun fillLogin(email: String, password: String) {
-        val emailField = waitForRes("email_edit_text", 15_000)
-        emailField.click(); sleep(400)
-        emailField.text = email
-        val pwField = waitForRes("password_edit_text", 10_000)
-        pwField.click(); sleep(400)
-        pwField.text = password
-        sleep(600)
-        // Verificar longitudes sin registrar valores.
-        val eLen = device.findObject(By.res(pkg, "email_edit_text"))?.text?.length ?: -1
-        val pLen = device.findObject(By.res(pkg, "password_edit_text"))?.text?.length ?: -1
-        Log.i("ScreenshotsTest", "login rellenado: emailLen=$eLen pwLen=$pLen")
-        if (eLen != email.length) {
-            Log.w("ScreenshotsTest", "email no coincide, reintentando relleno")
-            device.findObject(By.res(pkg, "email_edit_text"))?.let { it.text = email }
-            sleep(500)
+        // Primero sin pulsar los campos: poner texto por código no abre
+        // teclado y el botón queda visible (runs #6/#7).
+        setFieldText("email_edit_text", email)
+        setFieldText("password_edit_text", password)
+        var eLen = fieldLength("email_edit_text")
+        var pLen = fieldLength("password_edit_text")
+        log("login rellenado: emailLen=$eLen pwLen=$pLen")
+        if (eLen != email.length || pLen != password.length) {
+            log("relleno no coincide, reintentando con foco")
+            findId("email_edit_text")?.click(); sleep(500)
+            setFieldText("email_edit_text", email)
+            findId("password_edit_text")?.click(); sleep(500)
+            setFieldText("password_edit_text", password)
+            hideKeyboardIfShown()
+            eLen = fieldLength("email_edit_text")
+            pLen = fieldLength("password_edit_text")
+            log("login rellenado (2º intento): emailLen=$eLen pwLen=$pLen")
         }
+        assertTrue("El email no se rellenó (len=$eLen)", eLen == email.length)
+        assertTrue("La contraseña no se rellenó (len=$pLen)", pLen == password.length)
     }
 
-    private fun onHome(): Boolean =
-        device.findObject(By.res(pkg, "bottom_navigation")) != null ||
-            device.findObject(By.res(pkg, "nav_popular")) != null ||
-            findText("Tendencias de la Semana") != null ||
-            findText("Favoritas del Público") != null ||
-            findText("Popular") != null
-
-    private fun onLogin(): Boolean =
-        device.findObject(By.res(pkg, "email_edit_text")) != null
+    private fun clickLoginButton() {
+        hideKeyboardIfShown()
+        clickSmart(
+            desc = "botón de login",
+            ids = listOf("button_login"),
+            texts = listOf("Log in", "Iniciar sesión", "Sign in"),
+            coords = 0.50 to 0.55,
+            timeoutMs = 20_000,
+            scroll = true
+        )
+    }
 
     /** Espera MainActivity tras login, con diagnóstico y un reintento. */
     private fun waitForHome(email: String, password: String) {
         val start = System.currentTimeMillis()
         var diagnosed = false
         var retried = false
-        while (System.currentTimeMillis() - start < 100_000) {
-            // Diálogo de notificaciones de primera entrada: puede salir
-            // en cualquier vuelta y tapa Populares (run #8).
-            dismissNotificationDialog()
+        while (System.currentTimeMillis() - start < 110_000) {
+            dismissDialogs()
             if (onHome()) {
-                Log.i("ScreenshotsTest", "en inicio tras ${System.currentTimeMillis()-start}ms")
+                log("en inicio tras ${System.currentTimeMillis() - start}ms")
                 return
             }
             val elapsed = System.currentTimeMillis() - start
-            if (!diagnosed && elapsed > 12_000) {
+            if (!diagnosed && elapsed > 15_000) {
                 diagnosed = true
-                Log.i("ScreenshotsTest", "diagnóstico tras login: login=${onLogin()} home=${onHome()}")
-                screenshot("01b-tras-login.png")
-                dumpHierarchy("tras-login.xml")
+                log("diagnóstico tras login: login=${onLogin()} home=${onHome()}")
+                diag("tras-login")
             }
-            if (!retried && elapsed > 35_000 && onLogin()) {
+            if (!retried && elapsed > 40_000 && onLogin()) {
                 retried = true
-                Log.w("ScreenshotsTest", "sigue en login, reintentando una vez")
+                log("sigue en login, reintentando una vez")
                 fillLogin(email, password)
                 clickLoginButton()
             }
             sleep(900)
         }
-        screenshot("01b-tras-login.png")
-        dumpHierarchy("tras-login.xml")
+        diag("tras-login-fallo")
         throw AssertionError("No se llegó a inicio tras login (login=${onLogin()})")
     }
 
-    private fun clickLoginButton() {
-        val deadline = System.currentTimeMillis() + 20_000
+    private fun waitPopularContent() {
+        // «Tendencias» exige >5 películas y «Favoritas del Público» >12;
+        // con 1-5 solo se ve el héroe. Vacío = texto explícito.
+        val deadline = System.currentTimeMillis() + 60_000
+        var retried = false
         while (System.currentTimeMillis() < deadline) {
-            device.findObject(By.res(pkg, "button_login"))?.let {
-                Log.i("ScreenshotsTest", "pulsando button_login ${it.visibleBounds}")
-                it.click(); return
+            dismissDialogs()
+            if (findTextExactCI("Tendencias de la Semana") != null ||
+                findTextExactCI("Favoritas del Público") != null
+            ) {
+                log("populares con contenido TMDB")
+                return
             }
-            for (t in listOf("Iniciar sesión", "Log in", "Sign in")) {
-                findText(t)?.let { Log.i("ScreenshotsTest", "pulsando login por texto $t"); it.click(); return }
+            if (findTextContainsCI("No se encontraron películas populares") != null) {
+                if (retried) {
+                    diag("populares-vacio")
+                    throw AssertionError("Populares sin películas tras reintento (TMDB)")
+                }
+                retried = true
+                log("populares vacío, reintentando cambiando de pestaña")
+                clickBottomNav("search")
+                sleep(3_000)
+                clickBottomNav("popular")
+                sleep(5_000)
             }
-            // Por si quedara bajo el pliegue con el teclado abierto.
-            device.swipe(device.displayWidth/2, (device.displayHeight*0.70).toInt(),
-                device.displayWidth/2, (device.displayHeight*0.45).toInt(), 20)
             sleep(900)
         }
-        dumpHierarchy("login-fallo.xml")
-        throw AssertionError("No apareció button_login ni texto de login")
+        log("populares sin rails tras 60s, sigo con el héroe")
+        diag("populares-sin-rails")
+    }
+
+    private fun openFeaturedDetail() {
+        // Héroe 340dp en la parte superior; título/sinopsis en su parte
+        // baja. Intentos: centro del héroe, héroe bajo, pósteres de rail.
+        val attempts = listOf(
+            0.50 to 0.16,
+            0.50 to 0.28,
+            0.17 to 0.54,
+            0.50 to 0.54
+        )
+        for ((i, c) in attempts.withIndex()) {
+            dismissDialogs()
+            log("detalle: intento ${i + 1} en (${c.first}, ${c.second})")
+            device.click(
+                (device.displayWidth * c.first).toInt(),
+                (device.displayHeight * c.second).toInt()
+            )
+            val deadline = System.currentTimeMillis() + 15_000
+            while (System.currentTimeMillis() < deadline) {
+                dismissDialogs()
+                if (onDetail()) {
+                    log("detalle abierto en intento ${i + 1}")
+                    return
+                }
+                sleep(800)
+            }
+            diag("detalle-intento-${i + 1}")
+            if (!onHome()) {
+                device.pressBack()
+                sleep(2_000)
+            }
+        }
+        throw AssertionError("No se abrió el detalle de ninguna película")
+    }
+
+    private fun backToHome() {
+        device.pressBack()
+        sleep(2_500)
+        if (onDetail()) {
+            device.click(
+                (device.displayWidth * 0.06).toInt(),
+                (device.displayHeight * 0.045).toInt()
+            )
+            sleep(2_500)
+        }
+        if (!onHome()) {
+            device.pressBack()
+            sleep(2_500)
+        }
+        waitFor("vuelta a inicio desde detalle", 20_000) { onHome() && !onDetail() }
+    }
+
+    private fun searchDune() {
+        repeat(2) { attempt ->
+            val field = device.wait(
+                Until.findObject(By.clazz("android.widget.EditText")), 15_000
+            )
+            var typed = false
+            if (field != null) {
+                field.text = "Dune"
+                sleep(600)
+                typed = (field.text ?: "").contains("Dune", ignoreCase = true)
+            }
+            if (!typed) {
+                log("búsqueda: setText no cuajó, tecleando por keycodes")
+                if (field != null) {
+                    field.click()
+                } else {
+                    device.click(
+                        (device.displayWidth * 0.45).toInt(),
+                        (device.displayHeight * 0.075).toInt()
+                    )
+                }
+                sleep(700)
+                for (code in listOf(
+                    KeyEvent.KEYCODE_D, KeyEvent.KEYCODE_U,
+                    KeyEvent.KEYCODE_N, KeyEvent.KEYCODE_E
+                )) {
+                    device.pressKeyCode(code)
+                    sleep(250)
+                }
+            }
+            // Debounce 350ms + red TMDB.
+            val deadline = System.currentTimeMillis() + 45_000
+            while (System.currentTimeMillis() < deadline) {
+                dismissDialogs()
+                val count = findTextContainsCI("películas encontradas")
+                if (count != null && findTextContainsCI("Dune") != null) {
+                    log("búsqueda Dune con resultados: ${count.text}")
+                    return
+                }
+                if (findTextContainsCI("Sin resultados") != null) break
+                sleep(900)
+            }
+            diag("buscar-intento-${attempt + 1}")
+            log("búsqueda Dune sin resultados en intento ${attempt + 1}")
+            device.findObject(By.clazz("android.widget.EditText"))?.text = ""
+            hideKeyboardIfShown()
+            sleep(2_000)
+        }
+        throw AssertionError("La búsqueda «Dune» no devolvió resultados")
+    }
+
+    private fun createFavoritasList() {
+        log("creando lista Favoritas")
+        clickSmart(
+            desc = "botón crear lista",
+            texts = listOf("Create list", "Crear lista", "NEW LIST", "NUEVA LISTA"),
+            coords = 0.82 to 0.07,
+            timeoutMs = 15_000
+        )
+        waitFor("diálogo crear lista", 15_000) {
+            findId("list_name_input") != null ||
+                findTextExactCI("Create new list") != null ||
+                findTextExactCI("Crear nueva lista") != null
+        }
+        // Sin pulsar el campo para no abrir teclado sobre el botón.
+        setFieldText("list_name_input", "Favoritas")
+        if (fieldLength("list_name_input") != "Favoritas".length) {
+            findId("list_name_input")?.click()
+            sleep(500)
+            setFieldText("list_name_input", "Favoritas")
+            hideKeyboardIfShown()
+        }
+        assertTrue(
+            "El nombre de lista no se rellenó",
+            fieldLength("list_name_input") == "Favoritas".length
+        )
+        clickSmart(
+            desc = "botón crear del diálogo",
+            ids = listOf("create_button"),
+            texts = listOf("Create", "Crear"),
+            coords = 0.50 to 0.62,
+            timeoutMs = 15_000
+        )
+        val deadline = System.currentTimeMillis() + 45_000
+        var dialogRetried = false
+        while (System.currentTimeMillis() < deadline) {
+            dismissDialogs()
+            if (findTextExactCI("Favoritas") != null) {
+                log("lista Favoritas creada y visible")
+                return
+            }
+            if (findId("list_name_input") != null && !dialogRetried) {
+                dialogRetried = true
+                log("diálogo crear lista sigue abierto, reintentando")
+                diag("crear-lista-dialogo-sigue")
+                setFieldText("list_name_input", "Favoritas")
+                clickSmart(
+                    desc = "botón crear (reintento)",
+                    ids = listOf("create_button"),
+                    texts = listOf("Create", "Crear"),
+                    timeoutMs = 8_000
+                )
+            }
+            sleep(1_200)
+        }
+        if (scrollFindText("Favoritas", maxSwipes = 4)) return
+        diag("crear-lista-fallo")
+        throw AssertionError("La lista Favoritas no apareció tras crearla")
+    }
+
+    private fun enterFavoritas() {
+        if (!scrollFindText("Favoritas", maxSwipes = 4)) {
+            diag("favoritas-no-visible")
+            throw AssertionError("«Favoritas» no visible en Listas")
+        }
+        clickSmart(
+            desc = "tarjeta Favoritas",
+            texts = listOf("Favoritas"),
+            timeoutMs = 10_000
+        )
+        waitFor("detalle de la lista Favoritas", 30_000) { onListDetail() }
+        sleep(2_500)
+    }
+
+    /** Desde el detalle de lista: «+ Add movies» y añadir populares. */
+    private fun addMoviesFromList(count: Int) {
+        clickSmart(
+            desc = "botón añadir películas",
+            texts = listOf("+ Add movies", "+ Añadir películas"),
+            descTexts = listOf("+ Add movies", "+ Añadir películas"),
+            coords = 0.50 to 0.93,
+            timeoutMs = 15_000
+        )
+        waitFor("pantalla de añadir (búsqueda en modo añadir)", 30_000) {
+            onSearch()
+        }
+        waitFor("grid de populares en modo añadir", 45_000) {
+            findTextContainsCI("películas encontradas") != null ||
+                findTextContainsCI("Sin resultados") != null
+        }
+        if (findTextContainsCI("Sin resultados") != null) {
+            diag("anadir-sin-resultados")
+            throw AssertionError("Modo añadir sin películas (discover vacío)")
+        }
+        sleep(5_000) // pósters
+        diag("anadir-grid")
+        addMovies(count)
+        device.pressBack()
+        sleep(3_000)
+        if (!onListDetail()) {
+            hideKeyboardIfShown()
+            if (!onListDetail()) device.pressBack()
+            sleep(3_000)
+        }
+        waitFor("vuelta al detalle de lista", 25_000) { onListDetail() }
+        sleep(4_000) // onResume recarga de Firestore
+    }
+
+    /**
+     * En modo añadir cada póster lleva un botón circular de 28dp arriba a
+     * la izquierda: rojo con + si no está en la lista, verde con ✓ si ya
+     * está (pulsarlo la quitaría). Se distingue por color de píxel.
+     */
+    private fun addMovies(count: Int) {
+        var added = 0
+        var rounds = 0
+        while (added < count && rounds < 6) {
+            rounds++
+            val buttons = addButtonCandidates()
+            log("añadir: ronda $rounds, ${buttons.size} candidatos, añadidas $added/$count")
+            var progressed = false
+            for (bounds in buttons) {
+                if (added >= count) break
+                if (isGreenButton(bounds)) {
+                    log("añadir: botón ya verde en $bounds, se salta")
+                    continue
+                }
+                device.click(bounds.centerX(), bounds.centerY())
+                added++
+                progressed = true
+                log("añadir: pulsado $bounds ($added/$count)")
+                sleep(2_400) // guardado Firestore + toast + cambio a verde
+            }
+            if (added >= count) break
+            if (!progressed) {
+                val byCoords = addByCoordinates(count - added)
+                added += byCoords
+                if (byCoords == 0) break
+                if (added >= count) break
+            }
+            device.swipe(
+                device.displayWidth / 2, (device.displayHeight * 0.78).toInt(),
+                device.displayWidth / 2, (device.displayHeight * 0.38).toInt(), 25
+            )
+            sleep(2_800)
+        }
+        log("añadir: total pulsadas $added de $count")
+        assertTrue(
+            "Solo se pudieron añadir $added de $count películas",
+            added >= minOf(count, 3)
+        )
+    }
+
+    private fun addButtonCandidates(): List<Rect> {
+        val expectedX = listOf(0.083, 0.399, 0.717)
+            .map { it * device.displayWidth }
+        return device.findObjects(By.clickable(true))
+            .map { it.visibleBounds }
+            .filter { b ->
+                b.width() in 45..125 && b.height() in 45..125 &&
+                    b.centerY() in (device.displayHeight * 0.20).toInt()..(device.displayHeight * 0.92).toInt() &&
+                    expectedX.any {
+                        kotlin.math.abs(it - b.centerX()) < device.displayWidth * 0.07
+                    }
+            }
+            .sortedWith(compareBy({ it.top }, { it.left }))
+            .distinctBy { Point(it.centerX() / 40, it.centerY() / 40) }
+    }
+
+    /** Color del botón en una captura temporal (borde superior, sin icono). */
+    private fun buttonPixel(bounds: Rect): Int? {
+        val tmp = File(outDir, "diag-color.png")
+        outDir.mkdirs()
+        if (!device.takeScreenshot(tmp)) return null
+        val bmp = BitmapFactory.decodeFile(tmp.absolutePath) ?: return null
+        val x = bounds.centerX().coerceIn(0, bmp.width - 1)
+        val y = (bounds.top + 8).coerceIn(0, bmp.height - 1)
+        val pixel = bmp.getPixel(x, y)
+        bmp.recycle()
+        return pixel
+    }
+
+    private fun isGreenButton(bounds: Rect): Boolean {
+        val p = buttonPixel(bounds) ?: return false
+        val r = (p shr 16) and 0xFF
+        val g = (p shr 8) and 0xFF
+        val b = p and 0xFF
+        return g > r + 25 && g > b + 25
+    }
+
+    private fun isRedAt(x: Int, y: Int): Boolean {
+        val tmp = File(outDir, "diag-color.png")
+        outDir.mkdirs()
+        if (!device.takeScreenshot(tmp)) return false
+        val bmp = BitmapFactory.decodeFile(tmp.absolutePath) ?: return false
+        val p = bmp.getPixel(
+            x.coerceIn(0, bmp.width - 1),
+            (y - 28).coerceIn(0, bmp.height - 1)
+        )
+        bmp.recycle()
+        val r = (p shr 16) and 0xFF
+        val g = (p shr 8) and 0xFF
+        val b = p and 0xFF
+        return r > g + 35 && r > b + 35
+    }
+
+    /**
+     * Grid de 3 columnas: botones + en x≈8/40/72 % y filas cada ~22 %
+     * del alto desde ~25 %. Solo se pulsa donde el píxel es rojo.
+     */
+    private fun addByCoordinates(count: Int): Int {
+        var added = 0
+        val xs = listOf(0.083, 0.399, 0.717)
+        val ys = listOf(0.255, 0.479, 0.703)
+        for (yFrac in ys) {
+            for (xFrac in xs) {
+                if (added >= count) return added
+                val x = (device.displayWidth * xFrac).toInt()
+                val y = (device.displayHeight * yFrac).toInt()
+                if (isRedAt(x, y)) {
+                    log("añadir por coordenadas: ($x,$y) rojo, pulso")
+                    device.click(x, y)
+                    added++
+                    sleep(2_400)
+                }
+            }
+        }
+        log("añadir por coordenadas: $added")
+        return added
+    }
+
+    private fun currentMovieCount(): Int {
+        val regex = Regex("""(\d+)\s+(películas|movies)""")
+        val deadline = System.currentTimeMillis() + 15_000
+        while (System.currentTimeMillis() < deadline) {
+            dismissDialogs()
+            for (obj in device.findObjects(By.textContains("películas")) +
+                device.findObjects(By.textContains("movies"))) {
+                regex.find(obj.text ?: "")?.let {
+                    return it.groupValues[1].toInt()
+                }
+            }
+            if (findTextExactCI("Sin películas todavía") != null ||
+                findTextExactCI("No movies yet") != null
+            ) return 0
+            sleep(800)
+        }
+        log("contador de películas no localizado, asumo 0")
+        diag("contador-no-localizado")
+        return 0
+    }
+
+    // ------------------------------------------------------------------
+    // Detección de pantallas
+    // ------------------------------------------------------------------
+
+    private fun onLogin(): Boolean = findId("email_edit_text") != null
+
+    private fun onHome(): Boolean =
+        findId("bottom_navigation") != null ||
+            findId("nav_popular") != null ||
+            findTextExactCI("Tendencias de la Semana") != null ||
+            findTextExactCI("Favoritas del Público") != null
+
+    private fun onDetail(): Boolean =
+        findTextExactCI("Add to list") != null ||
+            findTextExactCI("Añadir a lista") != null ||
+            findTextExactCI("Synopsis") != null ||
+            findTextExactCI("Sinopsis") != null ||
+            findTextExactCI("Main Cast") != null ||
+            findTextExactCI("Reparto Principal") != null
+
+    private fun onSearch(): Boolean =
+        findTextContainsCI("Buscar películas") != null ||
+            device.findObject(By.clazz("android.widget.EditText")) != null &&
+            findTextContainsCI("películas encontradas") != null
+
+    private fun onLists(): Boolean =
+        findTextExactCI("My Movie Lists") != null ||
+            findTextExactCI("Mis Listas de Cine") != null
+
+    private fun onListDetail(): Boolean =
+        findTextExactCI("+ Add movies") != null ||
+            findTextExactCI("+ Añadir películas") != null ||
+            findDescExactCI("+ Add movies") != null ||
+            findDescExactCI("+ Añadir películas") != null
+
+    // ------------------------------------------------------------------
+    // Utilidades genéricas
+    // ------------------------------------------------------------------
+
+    private fun log(msg: String) = Log.i("ScreenshotsTest", msg)
+
+    private fun sleep(ms: Long) = Thread.sleep(ms)
+
+    /** Ejecuta un paso con diagnóstico al terminar y si falla. */
+    private fun step(name: String, block: () -> Unit) {
+        log("=== paso $name ===")
+        try {
+            block()
+            diag(name)
+            log("=== paso $name OK ===")
+        } catch (t: Throwable) {
+            log("=== paso $name FALLÓ: ${t.message} ===")
+            diag("fallo-$name")
+            throw t
+        }
+    }
+
+    private fun diag(name: String) {
+        try {
+            rawScreenshot("diag-$name.png")
+            dumpHierarchy("diag-$name.xml")
+        } catch (e: Exception) {
+            Log.w("ScreenshotsTest", "diag $name falló: ${e.message}")
+        }
+    }
+
+    private fun rawScreenshot(name: String) {
+        outDir.mkdirs()
+        val ok = device.takeScreenshot(File(outDir, name))
+        log("captura $name ok=$ok")
+    }
+
+    private fun screenshot(name: String) {
+        dismissDialogs()
+        sleep(600)
+        outDir.mkdirs()
+        log("captura $name")
+        assertTrue(
+            "No se pudo guardar $name",
+            device.takeScreenshot(File(outDir, name))
+        )
     }
 
     private fun dumpHierarchy(name: String) {
         try {
             outDir.mkdirs()
-            java.io.FileOutputStream(File(outDir, name)).use { device.dumpWindowHierarchy(it) }
-            Log.i("ScreenshotsTest", "jerarquía volcada en $name")
+            java.io.FileOutputStream(File(outDir, name)).use {
+                device.dumpWindowHierarchy(it)
+            }
+            log("jerarquía volcada en $name")
         } catch (e: Exception) {
             Log.w("ScreenshotsTest", "dumpHierarchy falló: ${e.message}")
         }
     }
 
-    private fun screenshot(name: String) {
-        dismissNotificationDialog()
-        outDir.mkdirs()
-        Log.i("ScreenshotsTest", "captura $name")
-        val file = File(outDir, name)
-        assertTrue("No se pudo guardar $name", device.takeScreenshot(file))
+    private fun waitFor(desc: String, timeoutMs: Long, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            dismissDialogs()
+            if (condition()) {
+                log("espera OK: $desc")
+                return
+            }
+            sleep(800)
+        }
+        diag("espera-fallo")
+        throw AssertionError("Timeout esperando: $desc")
     }
 
-    private fun sleep(ms: Long) = Thread.sleep(ms)
+    private fun findId(id: String): UiObject2? =
+        device.findObject(By.res(pkg, id))
 
-    private fun waitForRes(id: String, timeoutMs: Long): UiObject2 {
-        val obj = device.wait(Until.findObject(By.res(pkg, id)), timeoutMs)
-        assertTrue("No apareció la vista $id", obj != null)
-        return obj!!
-    }
-
-    private fun findText(text: String): UiObject2? =
-        device.findObject(By.text(text)) ?: device.findObject(By.textContains(text))
-
-    /** Busca texto exacto sin distinguir mayúsculas (NOT NOW, Not Now…). */
-    private fun findTextIgnoreCase(text: String): UiObject2? =
+    private fun findTextExactCI(text: String): UiObject2? =
         device.findObject(
-            By.text(Pattern.compile("^" + Pattern.quote(text) + "$", Pattern.CASE_INSENSITIVE))
+            By.text(
+                Pattern.compile(
+                    "^" + Pattern.quote(text) + "$",
+                    Pattern.CASE_INSENSITIVE
+                )
+            )
         )
 
+    private fun findTextContainsCI(text: String): UiObject2? =
+        device.findObject(
+            By.text(
+                Pattern.compile(
+                    ".*" + Pattern.quote(text) + ".*",
+                    Pattern.CASE_INSENSITIVE or Pattern.DOTALL
+                )
+            )
+        )
+
+    private fun findDescExactCI(text: String): UiObject2? =
+        device.findObject(
+            By.desc(
+                Pattern.compile(
+                    "^" + Pattern.quote(text) + "$",
+                    Pattern.CASE_INSENSITIVE
+                )
+            )
+        )
+
+    private fun setFieldText(id: String, value: String) {
+        val deadline = System.currentTimeMillis() + 15_000
+        while (System.currentTimeMillis() < deadline) {
+            findId(id)?.let {
+                it.text = value
+                sleep(500)
+                return
+            }
+            sleep(700)
+        }
+        diag("campo-$id-no-aparece")
+        throw AssertionError("No apareció el campo $id")
+    }
+
+    private fun fieldLength(id: String): Int =
+        findId(id)?.text?.length ?: -1
+
     /**
-     * Descarta el diálogo de permiso del sistema (POST_NOTIFICATIONS) si
-     * está visible. Preferencia: denegar; si solo aparece permitir, se
-     * permite para no quedar bloqueado. También por id del controlador
-     * de permisos, por si el texto no se localiza.
+     * Pulsa por id -> texto exacto CI -> contentDescription CI, con
+     * scroll opcional, y como último recurso coordenadas relativas.
+     * Devuelve true si pulsó por localizador, false si por coordenadas.
+     */
+    private fun clickSmart(
+        desc: String,
+        ids: List<String> = emptyList(),
+        texts: List<String> = emptyList(),
+        descTexts: List<String> = emptyList(),
+        coords: Pair<Double, Double>? = null,
+        timeoutMs: Long = 15_000,
+        scroll: Boolean = false
+    ): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var lastScroll = System.currentTimeMillis()
+        while (System.currentTimeMillis() < deadline) {
+            dismissDialogs()
+            for (id in ids) {
+                findId(id)?.let {
+                    log("pulso $desc por id $id en ${it.visibleBounds}")
+                    it.click()
+                    sleep(1_200)
+                    return true
+                }
+            }
+            for (t in texts) {
+                findTextExactCI(t)?.let {
+                    log("pulso $desc por texto «$t» en ${it.visibleBounds}")
+                    it.click()
+                    sleep(1_200)
+                    return true
+                }
+            }
+            for (t in descTexts) {
+                findDescExactCI(t)?.let {
+                    log("pulso $desc por descripción «$t» en ${it.visibleBounds}")
+                    it.click()
+                    sleep(1_200)
+                    return true
+                }
+            }
+            if (scroll && System.currentTimeMillis() - lastScroll > 4_000) {
+                lastScroll = System.currentTimeMillis()
+                device.swipe(
+                    device.displayWidth / 2, (device.displayHeight * 0.70).toInt(),
+                    device.displayWidth / 2, (device.displayHeight * 0.45).toInt(), 20
+                )
+                sleep(900)
+            }
+            sleep(700)
+        }
+        if (coords != null) {
+            val x = (device.displayWidth * coords.first).toInt()
+            val y = (device.displayHeight * coords.second).toInt()
+            log("pulso $desc por coordenadas ($x,$y): sin localizador")
+            device.click(x, y)
+            sleep(1_500)
+            return false
+        }
+        diag("click-fallo")
+        throw AssertionError("No se pudo pulsar: $desc")
+    }
+
+    /**
+     * Barra inferior: id de menú -> texto en la zona inferior ->
+     * coordenadas por cuartos. Etiquetas es/en según locale.
+     */
+    private fun clickBottomNav(tab: String) {
+        val (id, labels, xFrac) = when (tab) {
+            "popular" -> Triple("nav_popular", listOf("Popular"), 0.125)
+            "search" -> Triple("nav_search", listOf("Search", "Buscar"), 0.375)
+            "lists" -> Triple("nav_lists", listOf("Lists", "Listas"), 0.625)
+            "profile" -> Triple("nav_profile", listOf("Profile", "Perfil"), 0.875)
+            else -> throw IllegalArgumentException("tab desconocida $tab")
+        }
+        val minY = (device.displayHeight * 0.82).toInt()
+        val deadline = System.currentTimeMillis() + 20_000
+        while (System.currentTimeMillis() < deadline) {
+            dismissDialogs()
+            findId(id)?.let {
+                log("barra inferior $tab por id $id en ${it.visibleBounds}")
+                it.click()
+                sleep(1_800)
+                return
+            }
+            for (label in labels) {
+                val candidates = device.findObjects(By.text(label)) +
+                    device.findObjects(By.desc(label))
+                candidates.firstOrNull { it.visibleBounds.centerY() >= minY }
+                    ?.let {
+                        log("barra inferior $tab por texto «$label»")
+                        it.click()
+                        sleep(1_800)
+                        return
+                    }
+            }
+            sleep(700)
+        }
+        val x = (device.displayWidth * xFrac).toInt()
+        val y = (device.displayHeight * 0.955).toInt()
+        log("barra inferior $tab por coordenadas ($x,$y)")
+        device.click(x, y)
+        sleep(1_800)
+    }
+
+    /** Busca un texto haciendo scroll hacia abajo si hace falta. */
+    private fun scrollFindText(text: String, maxSwipes: Int): Boolean {
+        repeat(maxSwipes + 1) { i ->
+            dismissDialogs()
+            if (findTextExactCI(text) != null) {
+                log("«$text» visible tras $i scrolls")
+                return true
+            }
+            if (i < maxSwipes) {
+                device.swipe(
+                    device.displayWidth / 2, (device.displayHeight * 0.75).toInt(),
+                    device.displayWidth / 2, (device.displayHeight * 0.35).toInt(), 25
+                )
+                sleep(1_400)
+            }
+        }
+        return false
+    }
+
+    private fun scrollToTop() {
+        repeat(3) {
+            device.swipe(
+                device.displayWidth / 2, (device.displayHeight * 0.35).toInt(),
+                device.displayWidth / 2, (device.displayHeight * 0.80).toInt(), 25
+            )
+            sleep(900)
+        }
+    }
+
+    /**
+     * Cierra el teclado solo si está abierto de verdad. Pulsar Back sin
+     * teclado sale de la pantalla (run #6).
+     */
+    private fun hideKeyboardIfShown() {
+        val shown = try {
+            val out = device.executeShellCommand("dumpsys input_method")
+            out.contains("mInputShown=true") || out.contains("mShowRequested=true")
+        } catch (e: Exception) {
+            false
+        }
+        if (shown) {
+            log("teclado abierto, cierro con Back")
+            device.pressBack()
+            sleep(900)
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Diálogos: notificaciones de la app + permiso del sistema
+    // ------------------------------------------------------------------
+
+    private fun dismissDialogs(): Boolean = dismissNotificationDialog()
+
+    /**
+     * Descarta el permiso del sistema (POST_NOTIFICATIONS) si está
+     * visible. Preferencia: denegar; si solo aparece permitir, se permite
+     * para no quedar bloqueado. También por id del controlador.
      */
     private fun dismissSystemPermissionDialog(): Boolean {
         for (controller in listOf(
             "com.android.permissioncontroller",
             "com.google.android.permissioncontroller"
         )) {
-            for (id in listOf("permission_deny_button", "permission_deny_and_dont_ask_again_button")) {
+            for (id in listOf(
+                "permission_deny_button",
+                "permission_deny_and_dont_ask_again_button"
+            )) {
                 device.findObject(By.res(controller, id))?.let {
-                    Log.i("ScreenshotsTest", "permiso sistema: pulso $id")
+                    log("permiso sistema: pulso $id")
                     it.click(); sleep(1_000)
                     return true
                 }
             }
         }
         for (t in listOf("Don't allow", "Don’t allow", "No permitir", "Denegar")) {
-            findTextIgnoreCase(t)?.let {
-                Log.i("ScreenshotsTest", "permiso sistema: pulso $t")
+            findTextExactCI(t)?.let {
+                log("permiso sistema: pulso $t")
                 it.click(); sleep(1_000)
                 return true
             }
@@ -330,14 +996,14 @@ class ScreenshotsTest {
             "com.google.android.permissioncontroller"
         )) {
             device.findObject(By.res(controller, "permission_allow_button"))?.let {
-                Log.i("ScreenshotsTest", "permiso sistema: pulso permission_allow_button")
+                log("permiso sistema: pulso permission_allow_button")
                 it.click(); sleep(1_000)
                 return true
             }
         }
         for (t in listOf("Allow", "Permitir")) {
-            findTextIgnoreCase(t)?.let {
-                Log.i("ScreenshotsTest", "permiso sistema: pulso $t")
+            findTextExactCI(t)?.let {
+                log("permiso sistema: pulso $t")
                 it.click(); sleep(1_000)
                 return true
             }
@@ -346,53 +1012,46 @@ class ScreenshotsTest {
     }
 
     /**
-     * Descarta el diálogo «Enable Notifications» si está visible.
-     * Preferencia: NOT NOW / Ahora no en cualquier capitalización. Si el
-     * texto de NOT NOW no se localiza pero ENABLE sí (run #9), se pulsa
-     * por coordenadas el botón izquierdo del diálogo, a la misma altura
-     * que ENABLE y desplazado a su izquierda. Solo como último recurso
-     * se pulsa ENABLE y se descarta el permiso del sistema que salga.
-     * Devuelve true si pulsó algo.
+     * Descarta el diálogo «Enable Notifications»/«Activar notificaciones»
+     * (no cancelable, primera entrada en MainActivity). Preferencia:
+     * NOT NOW / Ahora no en cualquier capitalización. Si el texto no se
+     * localiza pero ENABLE sí (run #9), se pulsa por coordenadas el botón
+     * izquierdo a la misma altura. Último recurso: ENABLE y descartar el
+     * permiso del sistema que salga.
      */
     private fun dismissNotificationDialog(): Boolean {
         if (dismissSystemPermissionDialog()) return true
         for (t in listOf("NOT NOW", "Not Now", "Ahora no", "AHORA NO")) {
-            findTextIgnoreCase(t)?.let {
-                Log.i("ScreenshotsTest", "diálogo notificaciones: pulso $t")
+            findTextExactCI(t)?.let {
+                log("diálogo notificaciones: pulso $t")
                 it.click(); sleep(1_200)
                 return true
             }
         }
-        val dialogTitle = findTextIgnoreCase("Enable Notifications")
-            ?: findTextIgnoreCase("Activar notificaciones")
+        val dialogTitle = findTextExactCI("Enable Notifications")
+            ?: findTextExactCI("Activar notificaciones")
         if (dialogTitle != null) {
             val enable = listOf("ENABLE", "Enable", "Activar", "ACTIVAR")
-                .firstNotNullOfOrNull { findTextIgnoreCase(it) }
+                .firstNotNullOfOrNull { findTextExactCI(it) }
             if (enable != null) {
-                // NOT NOW está a la izquierda de ENABLE, misma fila:
-                // en la captura del run #8, ~20 % del ancho de pantalla
-                // a la izquierda del centro de ENABLE.
                 val b = enable.visibleBounds
                 val x = (b.centerX() - device.displayWidth * 0.20).toInt()
                     .coerceIn(10, device.displayWidth - 10)
                 val y = b.centerY()
-                Log.i(
-                    "ScreenshotsTest",
+                log(
                     "diálogo notificaciones sin NOT NOW localizable: " +
                         "pulso coordenadas ($x,$y), ENABLE en $b"
                 )
                 device.click(x, y)
                 sleep(1_500)
-                if (findTextIgnoreCase("Enable Notifications") == null &&
-                    findTextIgnoreCase("Activar notificaciones") == null
+                if (findTextExactCI("Enable Notifications") == null &&
+                    findTextExactCI("Activar notificaciones") == null
                 ) {
-                    Log.i("ScreenshotsTest", "diálogo notificaciones descartado por coordenadas")
+                    log("diálogo notificaciones descartado por coordenadas")
                     return true
                 }
-                Log.w("ScreenshotsTest", "diálogo sigue tras coordenadas, pulso ENABLE")
+                log("diálogo sigue tras coordenadas, pulso ENABLE")
                 enable.click()
-                // El permiso del sistema puede tardar en salir: esperar
-                // unos segundos descartándolo en cuanto aparezca.
                 val deadline = System.currentTimeMillis() + 6_000
                 while (System.currentTimeMillis() < deadline) {
                     if (dismissSystemPermissionDialog()) break
@@ -400,138 +1059,17 @@ class ScreenshotsTest {
                 }
                 return true
             }
-            // Diálogo presente sin ningún botón localizable: pulsar la
-            // zona inferior izquierda del diálogo según el título.
             val tb = dialogTitle.visibleBounds
             val x = (device.displayWidth * 0.59).toInt()
             val y = tb.bottom + (device.displayHeight * 0.09).toInt()
-            Log.i(
-                "ScreenshotsTest",
-                "diálogo notificaciones sin botones: pulso coordenadas ($x,$y), título en $tb"
+            log(
+                "diálogo notificaciones sin botones: pulso coordenadas " +
+                    "($x,$y), título en $tb"
             )
             device.click(x, y)
             sleep(1_500)
             return true
         }
         return false
-    }
-
-    private fun waitForAnyText(texts: List<String>, timeoutMs: Long): UiObject2 {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            dismissNotificationDialog()
-            for (t in texts) findText(t)?.let { return it }
-            sleep(700)
-        }
-        throw AssertionError("No apareció ninguno de los textos $texts")
-    }
-
-    private fun clickText(texts: List<String>, timeoutMs: Long) {
-        waitForAnyText(texts, timeoutMs).click()
-    }
-
-    private fun clickTextIfPresent(texts: List<String>, timeoutMs: Long) {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            for (t in texts) {
-                findText(t)?.let {
-                    it.click()
-                    sleep(1_200)
-                    return
-                }
-            }
-            // Si ya estamos en Populares sin diálogo, no seguir esperando.
-            if (findText("Tendencias de la Semana") != null) return
-            sleep(700)
-        }
-    }
-
-    private fun clickBottomNav(labels: List<String>) {
-        // La barra inferior está en el último tramo de la pantalla; se busca
-        // el texto dentro de esa zona para no confundirlo con contenido.
-        val minY = (device.displayHeight * 0.82).toInt()
-        val deadline = System.currentTimeMillis() + 20_000
-        while (System.currentTimeMillis() < deadline) {
-            dismissNotificationDialog()
-            for (label in labels) {
-                val candidates = device.findObjects(By.text(label)) +
-                    device.findObjects(By.desc(label))
-                candidates.firstOrNull { it.visibleBounds.centerY() >= minY }?.let {
-                    it.click()
-                    sleep(1_500)
-                    return
-                }
-            }
-            sleep(700)
-        }
-        throw AssertionError("No se encontró la pestaña $labels en la barra inferior")
-    }
-
-    private fun currentMovieCount(): Int {
-        val regex = Regex("""(\d+)\s+(películas|movies)""")
-        val deadline = System.currentTimeMillis() + 10_000
-        while (System.currentTimeMillis() < deadline) {
-            for (obj in device.findObjects(By.textContains("películas")) +
-                device.findObjects(By.textContains("movies"))) {
-                regex.find(obj.text ?: "")?.let { return it.groupValues[1].toInt() }
-            }
-            if (findText("Sin películas todavía") != null ||
-                findText("No movies yet") != null
-            ) return 0
-            sleep(700)
-        }
-        return 0
-    }
-
-    /**
-     * En modo añadir, cada póster lleva un botón circular pequeño arriba a
-     * la izquierda. Se pulsan los visibles sin repetir posición (pulsar dos
-     * veces el mismo quitaría la película).
-     */
-    private fun addMovies(count: Int) {
-        val clicked = mutableListOf<Point>()
-        var attempts = 0
-        while (clicked.size < count && attempts < 6) {
-            attempts++
-            val buttons = device.findObjects(By.clickable(true))
-                .map { it.visibleBounds }
-                .filter { isAddButton(it) }
-                .sortedWith(compareBy({ it.top }, { it.left }))
-            var progressed = false
-            for (bounds in buttons) {
-                if (clicked.size >= count) break
-                val center = Point(bounds.centerX(), bounds.centerY())
-                if (clicked.any { it.distanceTo(center) < 90 }) continue
-                device.click(center.x, center.y)
-                clicked.add(center)
-                progressed = true
-                sleep(2_200) // guardado en Firestore + toast
-            }
-            if (clicked.size < count) {
-                device.swipe(
-                    device.displayWidth / 2, (device.displayHeight * 0.75).toInt(),
-                    device.displayWidth / 2, (device.displayHeight * 0.35).toInt(), 25
-                )
-                sleep(2_500)
-                if (!progressed) break
-            }
-        }
-        assertTrue(
-            "Solo se pudieron añadir ${clicked.size} de $count películas",
-            clicked.size >= minOf(count, 3)
-        )
-    }
-
-    private fun isAddButton(bounds: Rect): Boolean {
-        val w = bounds.width()
-        val h = bounds.height()
-        return w in 40..160 && h in 40..160 &&
-            bounds.centerY() in 320..(device.displayHeight - 320)
-    }
-
-    private fun Point.distanceTo(other: Point): Double {
-        val dx = (x - other.x).toDouble()
-        val dy = (y - other.y).toDouble()
-        return kotlin.math.sqrt(dx * dx + dy * dy)
     }
 }
