@@ -37,7 +37,11 @@ class LoginActivity : AppCompatActivity() {
 
         EdgeToEdgeHelper.applyWindowInsets(
             findViewById(R.id.login_container),
-            true, true, true, true
+            applyTop = true,
+            applyBottom = true,
+            applyLeft = true,
+            applyRight = true,
+            includeIme = true
         )
     }
 
