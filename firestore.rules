@@ -1,0 +1,97 @@
+rules_version = '2';
+
+// Reglas de seguridad recomendadas para DDFilms (NO desplegadas automáticamente).
+// Revisa y valida en Firebase Console / Emulator Suite antes de desplegar en producción.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Perfil de usuario:
+    // - Lectura para usuarios autenticados (necesario para mostrar nombres/avatares en listas y reseñas).
+    // - Escritura/borrado exclusivo del propio usuario.
+    // NOTA: Al borrar una lista compartida desde el cliente, la app actualmente intenta hacer
+    // arrayRemove(listId) sobre users/{otroUsuario}.movieLists; con esta regla estricta,
+    // esa limpieza de referencias ajenas debe migrarse a una Cloud Function o tolerar permiso denegado.
+    match /users/{userId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isOwner(userId);
+    }
+
+    // Diario personal del usuario (documento indexado por uid).
+    match /diaryList/{userId} {
+      allow read, write: if isOwner(userId);
+    }
+
+    // Lista de pendientes personal (documento indexado por uid).
+    match /watchList/{userId} {
+      allow read, write: if isOwner(userId);
+    }
+
+    // Listas personalizadas y compartibles:
+    // - Lectura para usuarios autenticados (para abrir listas compartidas por ID/deep link).
+    // - Creación si el creador está incluido en userID.
+    // - Actualización/borrado por miembros actuales, o unión añadiendo únicamente el propio uid.
+    match /movieLists/{listId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.resource.data.userID is list
+        && request.auth.uid in request.resource.data.userID;
+      allow update: if isSignedIn() && (
+        request.auth.uid in resource.data.userID
+        || (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['userID', 'memberAvatarsPreview'])
+          && request.auth.uid in request.resource.data.userID
+        )
+      );
+      allow delete: if isSignedIn() && request.auth.uid in resource.data.userID;
+    }
+
+    // Reseñas públicas:
+    // - Lectura para usuarios autenticados.
+    // - Creación y borrado solo por el autor.
+    // - Actualización por el autor, o solo de likeCount/dislikeCount por cualquier usuario autenticado.
+    match /reviews/{reviewId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.resource.data.userId == request.auth.uid;
+      allow update: if isSignedIn() && (
+        resource.data.userId == request.auth.uid
+        || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeCount', 'dislikeCount'])
+      );
+      allow delete: if isSignedIn()
+        && resource.data.userId == request.auth.uid;
+    }
+
+    // Denuncias de reseñas (UGC):
+    // - Solo creación por el propio denunciante y nunca sobre sus propias reseñas.
+    // - No legibles, editables ni borrables desde el cliente (solo desde consola/Admin SDK).
+    match /reports/{reportId} {
+      allow create: if isSignedIn()
+        && request.resource.data.reporterUid == request.auth.uid
+        && request.resource.data.authorUid != request.auth.uid
+        && request.resource.data.reviewId is string
+        && request.resource.data.reviewId.size() > 0;
+      allow read, update, delete: if false;
+    }
+
+    // Cola de notificaciones push (procesada por Cloud Functions):
+    // - Solo creación cuando senderUid coincide con el usuario autenticado.
+    match /notifications/{notificationId} {
+      allow create: if isSignedIn()
+        && request.resource.data.senderUid == request.auth.uid;
+      allow read, update, delete: if false;
+    }
+
+    // Denegar cualquier otra colección no contemplada.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
