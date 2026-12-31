@@ -17,6 +17,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.regex.Pattern
 
 /**
  * Recorre la app real (Firebase + TMDB) con la cuenta de prueba y guarda
@@ -149,6 +150,7 @@ class ScreenshotsTest {
     private fun ensureLoggedOut() {
         val deadline = System.currentTimeMillis() + 45_000
         while (System.currentTimeMillis() < deadline) {
+            dismissNotificationDialog()
             if (device.findObject(By.res(pkg, "email_edit_text")) != null) {
                 Log.i("ScreenshotsTest", "login visible, sin sesión previa")
                 return
@@ -203,7 +205,9 @@ class ScreenshotsTest {
     private fun onHome(): Boolean =
         device.findObject(By.res(pkg, "bottom_navigation")) != null ||
             device.findObject(By.res(pkg, "nav_popular")) != null ||
-            findText("Tendencias de la Semana") != null
+            findText("Tendencias de la Semana") != null ||
+            findText("Favoritas del Público") != null ||
+            findText("Popular") != null
 
     private fun onLogin(): Boolean =
         device.findObject(By.res(pkg, "email_edit_text")) != null
@@ -214,13 +218,9 @@ class ScreenshotsTest {
         var diagnosed = false
         var retried = false
         while (System.currentTimeMillis() - start < 100_000) {
-            // Diálogo de notificaciones de primera entrada.
-            for (t in listOf("Ahora no", "Not Now")) {
-                findText(t)?.let {
-                    Log.i("ScreenshotsTest", "diálogo notificaciones: $t")
-                    it.click(); sleep(1_200)
-                }
-            }
+            // Diálogo de notificaciones de primera entrada: puede salir
+            // en cualquier vuelta y tapa Populares (run #8).
+            dismissNotificationDialog()
             if (onHome()) {
                 Log.i("ScreenshotsTest", "en inicio tras ${System.currentTimeMillis()-start}ms")
                 return
@@ -275,6 +275,7 @@ class ScreenshotsTest {
     }
 
     private fun screenshot(name: String) {
+        dismissNotificationDialog()
         outDir.mkdirs()
         Log.i("ScreenshotsTest", "captura $name")
         val file = File(outDir, name)
@@ -292,9 +293,52 @@ class ScreenshotsTest {
     private fun findText(text: String): UiObject2? =
         device.findObject(By.text(text)) ?: device.findObject(By.textContains(text))
 
+    /** Busca texto exacto sin distinguir mayúsculas (NOT NOW, Not Now…). */
+    private fun findTextIgnoreCase(text: String): UiObject2? =
+        device.findObject(
+            By.text(Pattern.compile("^" + Pattern.quote(text) + "$", Pattern.CASE_INSENSITIVE))
+        )
+
+    /**
+     * Descarta el diálogo «Enable Notifications» si está visible.
+     * Preferencia: NOT NOW / Ahora no en cualquier capitalización; solo si
+     * no aparece y el diálogo sigue presente, ENABLE / Activar.
+     * Devuelve true si pulsó algo.
+     */
+    private fun dismissNotificationDialog(): Boolean {
+        for (t in listOf("NOT NOW", "Not Now", "Ahora no", "AHORA NO")) {
+            findTextIgnoreCase(t)?.let {
+                Log.i("ScreenshotsTest", "diálogo notificaciones: pulso $t")
+                it.click(); sleep(1_200)
+                return true
+            }
+        }
+        val dialogVisible =
+            findTextIgnoreCase("Enable Notifications") != null ||
+                findTextIgnoreCase("Activar notificaciones") != null
+        if (dialogVisible) {
+            for (t in listOf("ENABLE", "Enable", "Activar", "ACTIVAR")) {
+                findTextIgnoreCase(t)?.let {
+                    Log.i("ScreenshotsTest", "diálogo notificaciones sin NOT NOW: pulso $t")
+                    it.click(); sleep(1_500)
+                    // Permiso del sistema tras ENABLE: denegar para seguir.
+                    for (d in listOf("Don't allow", "No permitir", "Denegar")) {
+                        findTextIgnoreCase(d)?.let { btn ->
+                            Log.i("ScreenshotsTest", "permiso sistema: pulso $d")
+                            btn.click(); sleep(1_000)
+                        }
+                    }
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     private fun waitForAnyText(texts: List<String>, timeoutMs: Long): UiObject2 {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
+            dismissNotificationDialog()
             for (t in texts) findText(t)?.let { return it }
             sleep(700)
         }
@@ -327,6 +371,7 @@ class ScreenshotsTest {
         val minY = (device.displayHeight * 0.82).toInt()
         val deadline = System.currentTimeMillis() + 20_000
         while (System.currentTimeMillis() < deadline) {
+            dismissNotificationDialog()
             for (label in labels) {
                 val candidates = device.findObjects(By.text(label)) +
                     device.findObjects(By.desc(label))
