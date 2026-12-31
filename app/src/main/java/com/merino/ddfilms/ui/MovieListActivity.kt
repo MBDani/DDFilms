@@ -41,6 +41,7 @@ import com.merino.ddfilms.utils.Utils.showMessage
 import retrofit2.Call
 import retrofit2.Callback
 import retrofit2.Response
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import com.merino.ddfilms.utils.LanguageManager
 import java.util.Locale
@@ -755,12 +756,13 @@ fun MovieListItemCard(
                     }
 
                     if (movie.voteAverage > 0) {
+                        val currentLocale = LocalConfiguration.current.locales[0] ?: Locale.ROOT
                         Surface(
                             color = MaterialTheme.colorScheme.primaryContainer,
                             shape = RoundedCornerShape(6.dp)
                         ) {
                             Text(
-                                text = "⭐ ${String.format(Locale.getDefault(), "%.1f", movie.voteAverage)}",
+                                text = "⭐ ${String.format(currentLocale, "%.1f", movie.voteAverage)}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
