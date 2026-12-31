@@ -28,9 +28,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -38,11 +35,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,8 +55,6 @@ import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,6 +68,7 @@ import com.merino.ddfilms.R
 import com.merino.ddfilms.api.FirebaseManager
 import com.merino.ddfilms.model.Movie
 import com.merino.ddfilms.model.MovieLists
+import com.merino.ddfilms.ui.components.CreateListModal
 import com.merino.ddfilms.ui.components.DateEditMode
 import com.merino.ddfilms.ui.components.EditAddedDateBottomSheet
 import com.merino.ddfilms.ui.theme.CinematicTheme
@@ -96,6 +89,8 @@ class MovieListDialogFragment() : BottomSheetDialogFragment() {
     private val showCreateListDialogState = mutableStateOf(false)
     private val selectedAddedDateState = mutableStateOf(MovieDateUtils.todayFormatted())
     private val showDateSheetState = mutableStateOf(false)
+    private val isCreatingListState = mutableStateOf(false)
+    private val createListErrorState = mutableStateOf<String?>(null)
 
     constructor(movie: Movie) : this() {
         arguments = Bundle().apply {
@@ -139,7 +134,10 @@ class MovieListDialogFragment() : BottomSheetDialogFragment() {
                         addingListId = addingListIdState.value,
                         onCloseClick = { dismiss() },
                         onChangeDateClick = { showDateSheetState.value = true },
-                        onCreateListClick = { showCreateListDialogState.value = true },
+                        onCreateListClick = {
+                            createListErrorState.value = null
+                            showCreateListDialogState.value = true
+                        },
                         onListClick = { selectedList -> addMovieToSelectedList(selectedList) }
                     )
 
@@ -156,12 +154,17 @@ class MovieListDialogFragment() : BottomSheetDialogFragment() {
                     }
 
                     if (showCreateListDialogState.value) {
-                        CreateListComposeDialog(
-                            onDismiss = { showCreateListDialogState.value = false },
-                            onCreate = { listName ->
-                                showCreateListDialogState.value = false
-                                createNewList(listName)
-                            }
+                        CreateListModal(
+                            onDismiss = {
+                                if (!isCreatingListState.value) {
+                                    showCreateListDialogState.value = false
+                                    createListErrorState.value = null
+                                }
+                            },
+                            onCreate = { listName -> createNewList(listName) },
+                            isCreating = isCreatingListState.value,
+                            externalError = createListErrorState.value,
+                            onClearExternalError = { createListErrorState.value = null }
                         )
                     }
                 }
@@ -227,16 +230,16 @@ class MovieListDialogFragment() : BottomSheetDialogFragment() {
     }
 
     private fun createNewList(listName: String) {
-        isLoadingState.value = true
+        isCreatingListState.value = true
+        createListErrorState.value = null
         viewModel.createNewMovieList(listName) { result, error ->
+            isCreatingListState.value = false
             if (error != null) {
-                isLoadingState.value = false
-                showMessage(context, error.message)
+                createListErrorState.value = error.message
             } else if (result != null) {
+                showCreateListDialogState.value = false
                 showMessage(context, result)
                 loadMovieLists()
-            } else {
-                isLoadingState.value = false
             }
         }
     }
@@ -789,89 +792,4 @@ private fun AddToListCard(
             }
         }
     }
-}
-
-@Composable
-private fun CreateListComposeDialog(
-    onDismiss: () -> Unit,
-    onCreate: (String) -> Unit
-) {
-    var listName by remember { mutableStateOf("") }
-    var showError by remember { mutableStateOf(false) }
-
-    val submit = {
-        val trimmed = listName.trim()
-        if (trimmed.isEmpty()) {
-            showError = true
-        } else {
-            onCreate(trimmed)
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        titleContentColor = MaterialTheme.colorScheme.onSurface,
-        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        shape = RoundedCornerShape(20.dp),
-        title = {
-            Text(
-                text = stringResource(R.string.create_new_list),
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-            )
-        },
-        text = {
-            OutlinedTextField(
-                value = listName,
-                onValueChange = {
-                    listName = it
-                    if (showError && it.isNotBlank()) showError = false
-                },
-                label = { Text(stringResource(R.string.list_name_hint)) },
-                isError = showError,
-                supportingText = if (showError) {
-                    { Text(stringResource(R.string.list_name_cannot_be_empty)) }
-                } else {
-                    null
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f),
-                    focusedLabelColor = MaterialTheme.colorScheme.primary,
-                    cursorColor = MaterialTheme.colorScheme.primary
-                ),
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.Sentences,
-                    imeAction = ImeAction.Done
-                ),
-                keyboardActions = KeyboardActions(onDone = { submit() }),
-                modifier = Modifier.fillMaxWidth()
-            )
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(
-                    text = stringResource(R.string.cancel),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = submit,
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                )
-            ) {
-                Text(
-                    text = stringResource(R.string.create),
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-    )
 }

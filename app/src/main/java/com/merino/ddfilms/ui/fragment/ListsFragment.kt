@@ -37,6 +37,7 @@ import com.merino.ddfilms.R
 import com.merino.ddfilms.api.FirebaseManager
 import com.merino.ddfilms.model.MovieLists
 import com.merino.ddfilms.ui.MovieListActivity
+import com.merino.ddfilms.ui.components.CreateListModal
 import com.merino.ddfilms.ui.viewModel.MovieListViewModel
 import com.merino.ddfilms.ui.theme.CinematicTheme
 import com.merino.ddfilms.utils.Utils.showMessage
@@ -47,6 +48,9 @@ class ListsFragment : Fragment() {
     private val listsListState = mutableStateOf<List<MovieLists>>(emptyList())
     private val isLoadingState = mutableStateOf(false)
     private val isLastPageState = mutableStateOf(false)
+    private val showCreateListModalState = mutableStateOf(false)
+    private val isCreatingListState = mutableStateOf(false)
+    private val createListErrorState = mutableStateOf<String?>(null)
     private var lastVisible: DocumentSnapshot? = null
     private val PAGE_SIZE = 10
 
@@ -65,7 +69,10 @@ class ListsFragment : Fragment() {
                         listsList = listsListState.value,
                         isLoading = isLoadingState.value,
                         pageSize = PAGE_SIZE,
-                        onCreateListClick = { showCreateListDialog() },
+                        onCreateListClick = {
+                            createListErrorState.value = null
+                            showCreateListModalState.value = true
+                        },
                         onListClick = { list -> navigateToListMoviesActivity(list) },
                         onLoadMore = {
                             if (!isLoadingState.value && !isLastPageState.value) {
@@ -73,6 +80,21 @@ class ListsFragment : Fragment() {
                             }
                         }
                     )
+
+                    if (showCreateListModalState.value) {
+                        CreateListModal(
+                            onDismiss = {
+                                if (!isCreatingListState.value) {
+                                    showCreateListModalState.value = false
+                                    createListErrorState.value = null
+                                }
+                            },
+                            onCreate = { listName -> createNewList(listName) },
+                            isCreating = isCreatingListState.value,
+                            externalError = createListErrorState.value,
+                            onClearExternalError = { createListErrorState.value = null }
+                        )
+                    }
                 }
             }
         }
@@ -132,18 +154,16 @@ class ListsFragment : Fragment() {
         }
     }
 
-    private fun showCreateListDialog() {
-        val createListDialog = CreateListDialogFragment()
-        createListDialog.setOnListCreatedListener(this::createNewList)
-        createListDialog.show(childFragmentManager, "CreateListDialog")
-    }
-
     private fun createNewList(listName: String) {
+        isCreatingListState.value = true
+        createListErrorState.value = null
         val vm = ViewModelProvider(this)[MovieListViewModel::class.java]
         vm.createNewMovieList(listName) { result, error ->
+            isCreatingListState.value = false
             if (error != null) {
-                showMessage(context, error.message)
+                createListErrorState.value = error.message
             } else if (result != null) {
+                showCreateListModalState.value = false
                 showMessage(context, result)
                 resetPaginationAndLoad()
             }

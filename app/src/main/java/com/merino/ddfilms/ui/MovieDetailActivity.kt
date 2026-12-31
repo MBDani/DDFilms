@@ -1,5 +1,6 @@
 package com.merino.ddfilms.ui
 
+import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -41,6 +42,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.ActivityCompat
+import androidx.core.app.ActivityOptionsCompat
 import androidx.core.content.ContextCompat
 import androidx.core.widget.NestedScrollView
 import coil.compose.AsyncImage
@@ -49,6 +53,7 @@ import com.merino.ddfilms.R
 import com.merino.ddfilms.api.FirebaseManager
 import com.merino.ddfilms.api.TMDBClient
 import com.merino.ddfilms.api.TMDBService
+import com.merino.ddfilms.api.WikidataAwardsClient
 import com.merino.ddfilms.configuration.ApiKeyManager
 import com.merino.ddfilms.model.Credits
 import com.merino.ddfilms.model.Movie
@@ -176,6 +181,33 @@ class MovieDetailActivity : AppCompatActivity() {
                 transitionFinished = true
                 applyCreditsIfReady()
                 currentMovie?.let { scheduleDataFetch(it) }
+            }
+        })
+
+        setExitSharedElementCallback(object : androidx.core.app.SharedElementCallback() {
+            override fun onMapSharedElements(
+                names: MutableList<String>?,
+                sharedElements: MutableMap<String, View>?
+            ) {
+                sharedElements?.values?.forEach { view ->
+                    view.visibility = View.VISIBLE
+                    view.alpha = 1f
+                    view.invalidate()
+                    (view.parent as? View)?.invalidate()
+                }
+            }
+
+            override fun onSharedElementEnd(
+                sharedElementNames: MutableList<String>?,
+                sharedElements: MutableList<View>?,
+                sharedElementSnapshots: MutableList<View>?
+            ) {
+                sharedElements?.forEach { view ->
+                    view.visibility = View.VISIBLE
+                    view.alpha = 1f
+                    view.invalidate()
+                    (view.parent as? View)?.invalidate()
+                }
             }
         })
 
@@ -487,6 +519,32 @@ class MovieDetailActivity : AppCompatActivity() {
                         },
                         onReviewClick = { review ->
                             reviewUtil.onReviewClicked(review, window.decorView)
+                        },
+                        onActorClick = { actor, sharedView, transitionName ->
+                            if (actor.id > 0) {
+                                val intent = ActorDetailActivity.createIntent(
+                                    context = this@MovieDetailActivity,
+                                    personId = actor.id,
+                                    name = actor.name,
+                                    profilePath = actor.profilePath,
+                                    character = actor.character,
+                                    transitionName = transitionName
+                                )
+                                if (sharedView != null) {
+                                    val options = ActivityOptionsCompat.makeSceneTransitionAnimation(
+                                        this@MovieDetailActivity,
+                                        sharedView,
+                                        transitionName
+                                    )
+                                    ActivityCompat.startActivity(
+                                        this@MovieDetailActivity,
+                                        intent,
+                                        options.toBundle()
+                                    )
+                                } else {
+                                    startActivity(intent)
+                                }
+                            }
                         }
                     )
                 }
@@ -690,6 +748,9 @@ class MovieDetailActivity : AppCompatActivity() {
                     directorState.value = dir
                     directorTextView.text = getString(R.string.director_label, dir ?: getString(R.string.unknown_director))
                     applyCreditsIfReady()
+                    if (!resCredits.cast.isNullOrEmpty()) {
+                        WikidataAwardsClient.warmUp()
+                    }
                 }
                 checkLoadingState()
             }
@@ -884,7 +945,8 @@ fun MovieDetailBody(
     onLikeClick: (Review) -> Unit,
     onDislikeClick: (Review) -> Unit,
     onDeleteClick: (Review) -> Unit,
-    onReviewClick: (Review) -> Unit
+    onReviewClick: (Review) -> Unit,
+    onActorClick: (Credits.Cast, View?, String) -> Unit = { _, _, _ -> }
 ) {
     Column(
         modifier = Modifier
@@ -1122,12 +1184,19 @@ fun MovieDetailBody(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 items(castList.take(12)) { actor ->
+                    val actorTransitionName = if (actor.id > 0) "actorPortrait_${actor.id}" else "actorPortraitTransition"
+                    var avatarViewRef by remember { mutableStateOf<View?>(null) }
+
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.width(84.dp)
+                        modifier = Modifier
+                            .width(84.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onActorClick(actor, avatarViewRef, actorTransitionName) }
+                            .padding(vertical = 4.dp, horizontal = 2.dp)
                     ) {
                         val profileUrl = if (!actor.profilePath.isNullOrEmpty()) {
-                            "https://image.tmdb.org/t/p/w185${actor.profilePath}"
+                            "https://image.tmdb.org/t/p/w342${actor.profilePath}"
                         } else null
 
                         Box(
@@ -1140,13 +1209,67 @@ fun MovieDetailBody(
                                     CircleShape
                                 )
                         ) {
-                            AsyncImage(
-                                model = profileUrl,
-                                contentDescription = actor.name,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                                placeholder = painterResource(R.drawable.ic_default_profile),
-                                error = painterResource(R.drawable.ic_default_profile)
+                            AndroidView(
+                                factory = { ctx ->
+                                    ImageView(ctx).apply {
+                                        scaleType = ImageView.ScaleType.CENTER_CROP
+                                        this.transitionName = actorTransitionName
+                                        isClickable = false
+                                        isFocusable = false
+                                        clipToOutline = true
+                                        outlineProvider = object : android.view.ViewOutlineProvider() {
+                                            override fun getOutline(v: View, outline: android.graphics.Outline) {
+                                                outline.setOval(0, 0, v.width, v.height)
+                                            }
+                                        }
+                                        avatarViewRef = this
+                                    }
+                                },
+                                update = { imageView ->
+                                    imageView.transitionName = actorTransitionName
+                                    imageView.visibility = View.VISIBLE
+                                    imageView.alpha = 1f
+                                    avatarViewRef = imageView
+                                    if (!profileUrl.isNullOrEmpty()) {
+                                        if (imageView.tag != profileUrl || imageView.drawable == null) {
+                                            imageView.tag = profileUrl
+                                            Glide.with(imageView.context)
+                                                .load(profileUrl)
+                                                .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL)
+                                                .placeholder(R.drawable.ic_default_profile)
+                                                .error(R.drawable.ic_default_profile)
+                                                .listener(object : com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable> {
+                                                    override fun onLoadFailed(
+                                                        e: com.bumptech.glide.load.engine.GlideException?,
+                                                        model: Any?,
+                                                        target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>,
+                                                        isFirstResource: Boolean
+                                                    ): Boolean {
+                                                        imageView.visibility = View.VISIBLE
+                                                        imageView.alpha = 1f
+                                                        return false
+                                                    }
+
+                                                    override fun onResourceReady(
+                                                        resource: android.graphics.drawable.Drawable,
+                                                        model: Any,
+                                                        target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>,
+                                                        dataSource: com.bumptech.glide.load.DataSource,
+                                                        isFirstResource: Boolean
+                                                    ): Boolean {
+                                                        imageView.visibility = View.VISIBLE
+                                                        imageView.alpha = 1f
+                                                        return false
+                                                    }
+                                                })
+                                                .into(imageView)
+                                        }
+                                    } else {
+                                        imageView.tag = null
+                                        imageView.setImageResource(R.drawable.ic_default_profile)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize()
                             )
                         }
                         Spacer(modifier = Modifier.height(6.dp))
