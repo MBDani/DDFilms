@@ -42,6 +42,7 @@ class MainActivity : AppCompatActivity(), ActivityFabController {
             if (isGranted) {
                 Log.d("MainActivity", "Notification permission granted")
                 NotificationHelper.subscribeToGeneralTopics()
+                NotificationHelper.syncFcmTokenToFirestore()
             } else {
                 Log.d("MainActivity", "Notification permission denied")
                 getSharedPreferences("Preferences", MODE_PRIVATE).edit()
@@ -56,6 +57,7 @@ class MainActivity : AppCompatActivity(), ActivityFabController {
 
         NotificationHelper.createNotificationChannel(this)
         NotificationHelper.subscribeToGeneralTopics()
+        NotificationHelper.syncFcmTokenToFirestore()
 
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
