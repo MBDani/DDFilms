@@ -272,4 +272,32 @@
     <string name="notification_channel_desc">Notificaciones de listas compartidas y reseñas</string>
     <string name="notification_default_movie">una película</string>
     <string name="notification_default_user">Un usuario</string>
+
+    <!-- Editable Added Date -->
+    <string name="added_today_on">Añadido hoy · %s</string>
+    <string name="added_yesterday_on">Añadido ayer · %s</string>
+    <string name="added_no_date">Sin fecha</string>
+    <string name="edit_added_date_title">Cambiar fecha</string>
+    <string name="select_added_date_title">Fecha de adición</string>
+    <string name="edit_date_for_movie_subtitle">Mover \"%1$s\" (actual: %2$s)</string>
+    <string name="edit_date_for_group_subtitle">Cambiar las %1$d películas del %2$s</string>
+    <string name="edit_date_for_selected_subtitle">Mover %d películas seleccionadas a otra fecha</string>
+    <string name="select_date_when_adding_subtitle">Por defecto se usa hoy, o elige otro día</string>
+    <string name="date_quick_today">Hoy · %s</string>
+    <string name="date_quick_yesterday">Ayer · %s</string>
+    <string name="existing_dates_in_list_title">Fechas existentes en esta lista</string>
+    <string name="existing_dates_in_list_hint">Pulsa una fecha para agruparla ahí directamente</string>
+    <string name="pick_custom_date_button">Elegir otra fecha en el calendario</string>
+    <string name="custom_date_selected_label">Fecha elegida: %s</string>
+    <string name="save_date_button">Guardar fecha</string>
+    <string name="change_date_action">Cambiar</string>
+    <string name="edit_movie_date_desc">Cambiar fecha de la película</string>
+    <string name="edit_group_date_desc">Cambiar fecha del grupo</string>
+    <string name="add_to_this_date_desc">Añadir película al %s</string>
+    <string name="adding_with_date_label">Fecha: %s</string>
+    <string name="adding_with_date_today">Hoy (%s)</string>
+    <string name="selected_movies_count">%d seleccionadas</string>
+    <string name="move_selected_to_date">Mover fecha</string>
+    <string name="date_updated_success">Fecha actualizada</string>
+    <string name="sections_count_subtitle">%1$d películas · %2$d fechas</string>
 </resources>

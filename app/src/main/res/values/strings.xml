@@ -272,4 +272,32 @@
     <string name="notification_channel_desc">Notifications for shared lists and reviews</string>
     <string name="notification_default_movie">a movie</string>
     <string name="notification_default_user">A user</string>
+
+    <!-- Editable Added Date -->
+    <string name="added_today_on">Added today · %s</string>
+    <string name="added_yesterday_on">Added yesterday · %s</string>
+    <string name="added_no_date">No date</string>
+    <string name="edit_added_date_title">Change date</string>
+    <string name="select_added_date_title">Added date</string>
+    <string name="edit_date_for_movie_subtitle">Move \"%1$s\" (current: %2$s)</string>
+    <string name="edit_date_for_group_subtitle">Update all %1$d movies from %2$s</string>
+    <string name="edit_date_for_selected_subtitle">Move %d selected movies to another date</string>
+    <string name="select_date_when_adding_subtitle">Automatically defaults to today, or pick another day</string>
+    <string name="date_quick_today">Today · %s</string>
+    <string name="date_quick_yesterday">Yesterday · %s</string>
+    <string name="existing_dates_in_list_title">Dates already in this list</string>
+    <string name="existing_dates_in_list_hint">Tap a date to group there directly</string>
+    <string name="pick_custom_date_button">Pick another date from calendar</string>
+    <string name="custom_date_selected_label">Selected date: %s</string>
+    <string name="save_date_button">Save date</string>
+    <string name="change_date_action">Change</string>
+    <string name="edit_movie_date_desc">Change movie date</string>
+    <string name="edit_group_date_desc">Change group date</string>
+    <string name="add_to_this_date_desc">Add movie to %s</string>
+    <string name="adding_with_date_label">Date: %s</string>
+    <string name="adding_with_date_today">Today (%s)</string>
+    <string name="selected_movies_count">%d selected</string>
+    <string name="move_selected_to_date">Move date</string>
+    <string name="date_updated_success">Date updated</string>
+    <string name="sections_count_subtitle">%1$d movies · %2$d dates</string>
 </resources>

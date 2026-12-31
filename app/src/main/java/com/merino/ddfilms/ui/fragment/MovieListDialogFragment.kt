@@ -76,9 +76,12 @@ import com.merino.ddfilms.R
 import com.merino.ddfilms.api.FirebaseManager
 import com.merino.ddfilms.model.Movie
 import com.merino.ddfilms.model.MovieLists
+import com.merino.ddfilms.ui.components.DateEditMode
+import com.merino.ddfilms.ui.components.EditAddedDateBottomSheet
 import com.merino.ddfilms.ui.theme.CinematicTheme
 import com.merino.ddfilms.ui.viewModel.MovieListViewModel
 import com.merino.ddfilms.utils.LanguageManager
+import com.merino.ddfilms.utils.MovieDateUtils
 import com.merino.ddfilms.utils.StringUtils.MOVIE_LIST
 import com.merino.ddfilms.utils.Utils.showMessage
 
@@ -91,6 +94,8 @@ class MovieListDialogFragment() : BottomSheetDialogFragment() {
     private val isAddingToListState = mutableStateOf(false)
     private val addingListIdState = mutableStateOf<String?>(null)
     private val showCreateListDialogState = mutableStateOf(false)
+    private val selectedAddedDateState = mutableStateOf(MovieDateUtils.todayFormatted())
+    private val showDateSheetState = mutableStateOf(false)
 
     constructor(movie: Movie) : this() {
         arguments = Bundle().apply {
@@ -128,13 +133,27 @@ class MovieListDialogFragment() : BottomSheetDialogFragment() {
                     AddToListBottomSheetContent(
                         movie = movie,
                         movieLists = movieListsState.value,
+                        selectedAddedDate = selectedAddedDateState.value,
                         isLoading = isLoadingState.value,
                         isAddingToList = isAddingToListState.value,
                         addingListId = addingListIdState.value,
                         onCloseClick = { dismiss() },
+                        onChangeDateClick = { showDateSheetState.value = true },
                         onCreateListClick = { showCreateListDialogState.value = true },
                         onListClick = { selectedList -> addMovieToSelectedList(selectedList) }
                     )
+
+                    if (showDateSheetState.value) {
+                        EditAddedDateBottomSheet(
+                            mode = DateEditMode.PreselectForAdd(selectedAddedDateState.value),
+                            existingDates = emptyList(),
+                            onDismiss = { showDateSheetState.value = false },
+                            onConfirmDate = { newDate ->
+                                selectedAddedDateState.value = newDate
+                                showDateSheetState.value = false
+                            }
+                        )
+                    }
 
                     if (showCreateListDialogState.value) {
                         CreateListComposeDialog(
@@ -195,7 +214,7 @@ class MovieListDialogFragment() : BottomSheetDialogFragment() {
             movie.overview = movie.overviewEs ?: movie.overviewEn
         }
 
-        viewModel.addMovieToList(MOVIE_LIST, documentID, movie) { result, error ->
+        viewModel.addMovieToList(MOVIE_LIST, documentID, movie, selectedAddedDateState.value) { result, error ->
             isAddingToListState.value = false
             addingListIdState.value = null
             if (error != null) {
@@ -231,10 +250,12 @@ class MovieListDialogFragment() : BottomSheetDialogFragment() {
 private fun AddToListBottomSheetContent(
     movie: Movie?,
     movieLists: List<MovieLists>,
+    selectedAddedDate: String,
     isLoading: Boolean,
     isAddingToList: Boolean,
     addingListId: String?,
     onCloseClick: () -> Unit,
+    onChangeDateClick: () -> Unit,
     onCreateListClick: () -> Unit,
     onListClick: (MovieLists) -> Unit
 ) {
@@ -371,6 +392,70 @@ private fun AddToListBottomSheetContent(
 
                 Spacer(modifier = Modifier.height(16.dp))
             }
+
+            // Added Date Selector Strip (defaults to Today)
+            val dateText = if (MovieDateUtils.isToday(selectedAddedDate)) {
+                stringResource(R.string.adding_with_date_today, selectedAddedDate)
+            } else {
+                selectedAddedDate
+            }
+            Surface(
+                onClick = onChangeDateClick,
+                enabled = !isAddingToList,
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, subtleBorderColor),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_calendar_today),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = stringResource(R.string.adding_with_date_label, dateText),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_edit_calendar),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.change_date_action),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
 
             // Prominent Primary CTA: Create New List
             Button(

@@ -11,7 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -33,15 +34,17 @@ import com.merino.ddfilms.api.TMDBService
 import com.merino.ddfilms.configuration.ApiKeyManager
 import com.merino.ddfilms.model.Movie
 import com.merino.ddfilms.model.MovieDetails
+import com.merino.ddfilms.ui.components.DateEditMode
+import com.merino.ddfilms.ui.components.EditAddedDateBottomSheet
 import com.merino.ddfilms.ui.components.MoviePosterCard
 import com.merino.ddfilms.ui.theme.CinematicTheme
+import com.merino.ddfilms.utils.LanguageManager
+import com.merino.ddfilms.utils.MovieDateUtils
 import com.merino.ddfilms.utils.StringUtils.MOVIE_LIST
 import com.merino.ddfilms.utils.Utils.showMessage
 import retrofit2.Call
 import retrofit2.Callback
 import retrofit2.Response
-import androidx.compose.ui.platform.LocalContext
-import com.merino.ddfilms.utils.LanguageManager
 import java.util.Locale
 
 class MovieListActivity : AppCompatActivity() {
@@ -55,6 +58,8 @@ class MovieListActivity : AppCompatActivity() {
     private val showBottomSheetState = mutableStateOf(false)
     private val showDeleteDialogState = mutableStateOf(false)
     private val showEditTitleDialogState = mutableStateOf(false)
+    private val dateEditModeState = mutableStateOf<DateEditMode?>(null)
+    private val selectedMovieIdsState = mutableStateOf<Set<Int>>(emptySet())
 
     private var listID: String? = null
     private var listNameState = mutableStateOf("")
@@ -91,11 +96,35 @@ class MovieListActivity : AppCompatActivity() {
                     usersList = usersListState.value,
                     isLoading = isLoadingState.value,
                     isEditMode = isEditModeState.value,
+                    selectedMovieIds = selectedMovieIdsState.value,
+                    dateEditMode = dateEditModeState.value,
                     showBottomSheet = showBottomSheetState.value,
                     showDeleteDialog = showDeleteDialogState.value,
                     showEditTitleDialog = showEditTitleDialogState.value,
                     onBackClick = { finish() },
-                    onEditModeToggle = { isEditModeState.value = !isEditModeState.value },
+                    onEditModeToggle = {
+                        val next = !isEditModeState.value
+                        isEditModeState.value = next
+                        if (!next) {
+                            selectedMovieIdsState.value = emptySet()
+                        }
+                    },
+                    onToggleMovieSelection = { movieId ->
+                        val current = selectedMovieIdsState.value
+                        selectedMovieIdsState.value = if (movieId in current) current - movieId else current + movieId
+                    },
+                    onClearSelection = { selectedMovieIdsState.value = emptySet() },
+                    onOpenDateEditMode = { mode -> dateEditModeState.value = mode },
+                    onDismissDateEditSheet = { dateEditModeState.value = null },
+                    onConfirmDateEdit = { mode, newDate ->
+                        dateEditModeState.value = null
+                        when (mode) {
+                            is DateEditMode.SingleMovie -> updateSingleMovieDate(mode.movie, newDate)
+                            is DateEditMode.SelectedMovies -> updateSelectedMoviesDate(mode.movieIds, newDate)
+                            is DateEditMode.DateGroup -> updateGroupDate(mode.groupDate, newDate)
+                            is DateEditMode.PreselectForAdd -> Unit
+                        }
+                    },
                     onMoreClick = { showBottomSheetState.value = true },
                     onDismissBottomSheet = { showBottomSheetState.value = false },
                     onEditListClick = {
@@ -120,15 +149,8 @@ class MovieListActivity : AppCompatActivity() {
                         showDeleteDialogState.value = false
                         deleteList()
                     },
-                    onAddMovieClick = {
-                        val intent = Intent(this, SearchActivity::class.java).apply {
-                            putExtra("collection", MOVIE_LIST)
-                            putExtra("documentID", listID)
-                            putExtra("listName", listNameState.value)
-                            val moviesID = movieListState.value.map { it.id }.toIntArray()
-                            putExtra("moviesID", moviesID)
-                        }
-                        startActivity(intent)
+                    onAddMovieClick = { initialDate ->
+                        openSearchToAddMovies(initialDate)
                     },
                     onMovieClick = { movie, view ->
                         val tName = view?.transitionName ?: if (movie.id != 0) "moviePoster_${movie.id}" else "moviePosterTransition"
@@ -147,8 +169,8 @@ class MovieListActivity : AppCompatActivity() {
                             startActivity(intent)
                         }
                     },
-                    onDeleteMovieClick = { index, movie ->
-                        deleteMovieFromList(index, movie)
+                    onDeleteMovieClick = { movie ->
+                        deleteMovieFromList(movie)
                     },
                     onUpdateAddedBy = { movie, newAddedBy ->
                         updateMovieAddedBy(movie, newAddedBy)
@@ -240,7 +262,7 @@ class MovieListActivity : AppCompatActivity() {
                                                     if (isEs) movie.overviewEn = altOverview else movie.overviewEs = altOverview
                                                     if (movie.overview.isNullOrBlank()) movie.overview = altOverview
                                                     movieListState.value = movieListState.value.toList()
-                                                    firebaseManager.updateMovieListMovies(listID, MOVIE_LIST, movieListState.value.reversed())
+                                                    firebaseManager.updateMovieListMovies(listID, MOVIE_LIST, MovieDateUtils.sortMoviesForStorage(movieListState.value))
                                                 }
                                             }
                                         }
@@ -250,14 +272,14 @@ class MovieListActivity : AppCompatActivity() {
                             }
                             remainingCalls--
                             if (remainingCalls <= 0 && anyUpdated) {
-                                firebaseManager.updateMovieListMovies(listID, MOVIE_LIST, movieListState.value.reversed())
+                                firebaseManager.updateMovieListMovies(listID, MOVIE_LIST, MovieDateUtils.sortMoviesForStorage(movieListState.value))
                             }
                         }
 
                         override fun onFailure(call: Call<MovieDetails>, t: Throwable) {
                             remainingCalls--
                             if (remainingCalls <= 0 && anyUpdated) {
-                                firebaseManager.updateMovieListMovies(listID, MOVIE_LIST, movieListState.value.reversed())
+                                firebaseManager.updateMovieListMovies(listID, MOVIE_LIST, MovieDateUtils.sortMoviesForStorage(movieListState.value))
                             }
                         }
                     })
@@ -310,13 +332,89 @@ class MovieListActivity : AppCompatActivity() {
         }
     }
 
-    private fun deleteMovieFromList(index: Int, movie: Movie) {
-        val id = listID ?: return
-        val current = movieListState.value.toMutableList()
-        if (index in current.indices) {
-            current.removeAt(index)
-            movieListState.value = current
+    private fun openSearchToAddMovies(initialDate: String? = null) {
+        val intent = Intent(this, SearchActivity::class.java).apply {
+            putExtra("collection", MOVIE_LIST)
+            putExtra("documentID", listID)
+            putExtra("listName", listNameState.value)
+            val moviesID = movieListState.value.map { it.id }.toIntArray()
+            putExtra("moviesID", moviesID)
+            if (!initialDate.isNullOrBlank()) {
+                putExtra("initialAddedDate", initialDate)
+            }
         }
+        startActivity(intent)
+    }
+
+    private fun updateSingleMovieDate(movie: Movie, newDate: String) {
+        val id = listID ?: return
+        val normalized = MovieDateUtils.normalizeDateString(newDate) ?: newDate
+        val currentNorm = MovieDateUtils.normalizeDateString(movie.createdAt)
+        if (currentNorm == normalized) return
+
+        movieListState.value = movieListState.value.map { item ->
+            if (item.id == movie.id) item.copy(createdAt = normalized) else item
+        }
+
+        firebaseManager.updateMoviesAddedDate(MOVIE_LIST, id, setOf(movie.id), normalized) { _, error ->
+            if (error != null) {
+                showMessage(applicationContext, error.message)
+                loadMoviesFromList(showLoading = false)
+            } else {
+                showMessage(applicationContext, getString(R.string.date_updated_success))
+            }
+        }
+    }
+
+    private fun updateSelectedMoviesDate(movieIds: Set<Int>, newDate: String) {
+        val id = listID ?: return
+        if (movieIds.isEmpty()) return
+        val normalized = MovieDateUtils.normalizeDateString(newDate) ?: newDate
+
+        movieListState.value = movieListState.value.map { item ->
+            if (item.id in movieIds) item.copy(createdAt = normalized) else item
+        }
+        selectedMovieIdsState.value = emptySet()
+        isEditModeState.value = false
+
+        firebaseManager.updateMoviesAddedDate(MOVIE_LIST, id, movieIds, normalized) { _, error ->
+            if (error != null) {
+                showMessage(applicationContext, error.message)
+                loadMoviesFromList(showLoading = false)
+            } else {
+                showMessage(applicationContext, getString(R.string.date_updated_success))
+            }
+        }
+    }
+
+    private fun updateGroupDate(oldDate: String, newDate: String) {
+        val id = listID ?: return
+        val oldNorm = MovieDateUtils.normalizeDateString(oldDate) ?: oldDate
+        val normalized = MovieDateUtils.normalizeDateString(newDate) ?: newDate
+        if (oldNorm == normalized) return
+
+        movieListState.value = movieListState.value.map { item ->
+            if (MovieDateUtils.normalizeDateString(item.createdAt) == oldNorm) {
+                item.copy(createdAt = normalized)
+            } else {
+                item
+            }
+        }
+
+        firebaseManager.updateDateGroupAddedDate(MOVIE_LIST, id, oldNorm, normalized) { _, error ->
+            if (error != null) {
+                showMessage(applicationContext, error.message)
+                loadMoviesFromList(showLoading = false)
+            } else {
+                showMessage(applicationContext, getString(R.string.date_updated_success))
+            }
+        }
+    }
+
+    private fun deleteMovieFromList(movie: Movie) {
+        val id = listID ?: return
+        movieListState.value = movieListState.value.filterNot { it.id == movie.id }
+        selectedMovieIdsState.value = selectedMovieIdsState.value - movie.id
 
         firebaseManager.deleteMovieFromList(MOVIE_LIST, id, movie) { _, error ->
             if (error != null) {
@@ -359,11 +457,18 @@ fun MovieListScreen(
     usersList: List<String>,
     isLoading: Boolean,
     isEditMode: Boolean,
+    selectedMovieIds: Set<Int>,
+    dateEditMode: DateEditMode?,
     showBottomSheet: Boolean,
     showDeleteDialog: Boolean,
     showEditTitleDialog: Boolean,
     onBackClick: () -> Unit,
     onEditModeToggle: () -> Unit,
+    onToggleMovieSelection: (Int) -> Unit,
+    onClearSelection: () -> Unit,
+    onOpenDateEditMode: (DateEditMode) -> Unit,
+    onDismissDateEditSheet: () -> Unit,
+    onConfirmDateEdit: (DateEditMode, String) -> Unit,
     onMoreClick: () -> Unit,
     onDismissBottomSheet: () -> Unit,
     onEditListClick: () -> Unit,
@@ -373,11 +478,15 @@ fun MovieListScreen(
     onDeleteListClick: () -> Unit,
     onDismissDeleteDialog: () -> Unit,
     onConfirmDeleteList: () -> Unit,
-    onAddMovieClick: () -> Unit,
+    onAddMovieClick: (String?) -> Unit,
     onMovieClick: (Movie, View?) -> Unit,
-    onDeleteMovieClick: (Int, Movie) -> Unit,
+    onDeleteMovieClick: (Movie) -> Unit,
     onUpdateAddedBy: (Movie, String) -> Unit
 ) {
+    val sections = remember(movies) { MovieDateUtils.groupMoviesByDateDesc(movies) }
+    val existingDates = remember(movies) { MovieDateUtils.extractExistingDatesDesc(movies) }
+    val subtleBorder = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
+
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background
@@ -419,8 +528,14 @@ fun MovieListScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val subtitle = when {
+                            movies.isEmpty() -> stringResource(R.string.no_movies_yet)
+                            sections.size > 1 -> stringResource(R.string.sections_count_subtitle, movies.size, sections.size)
+                            movies.size == 1 -> stringResource(R.string.movies_count_singular)
+                            else -> stringResource(R.string.movies_count_plural, movies.size)
+                        }
                         Text(
-                            text = if (movies.isNotEmpty()) stringResource(R.string.movies_count_plural, movies.size) else stringResource(R.string.no_movies_yet),
+                            text = subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
                         )
@@ -491,47 +606,131 @@ fun MovieListScreen(
                     }
                 } else {
                     LazyColumn(
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 100.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 108.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        itemsIndexed(
-                            movies,
-                            key = { index, movie -> "${movie.id}_${movie.createdAt ?: ""}_${movie.title ?: ""}_$index" }
-                        ) { index, movie ->
-                            val showDateHeader = movie.createdAt != null &&
-                                    (index == 0 || movies[index - 1].createdAt != movie.createdAt)
-
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                if (showDateHeader) {
+                        sections.forEach { section ->
+                            val dateKey = section.dateKey
+                            item(key = "header_${dateKey ?: "no_date"}") {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 8.dp, bottom = 2.dp)
+                                ) {
+                                    // Tappable Stitch Date Pill
                                     Surface(
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                        shape = RoundedCornerShape(12.dp),
-                                        border = BorderStroke(
-                                            1.dp,
-                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
-                                        ),
-                                        modifier = Modifier.padding(vertical = 10.dp)
+                                        onClick = {
+                                            if (dateKey != null) {
+                                                onOpenDateEditMode(
+                                                    DateEditMode.DateGroup(
+                                                        groupDate = dateKey,
+                                                        count = section.movies.size
+                                                    )
+                                                )
+                                            }
+                                        },
+                                        enabled = dateKey != null,
+                                        shape = RoundedCornerShape(50),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                                         ) {
+                                            Icon(
+                                                painter = painterResource(id = R.drawable.ic_calendar_today),
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            val headerText = when {
+                                                dateKey == null -> stringResource(R.string.added_no_date)
+                                                MovieDateUtils.isToday(dateKey) -> stringResource(R.string.added_today_on, dateKey)
+                                                MovieDateUtils.isYesterday(dateKey) -> stringResource(R.string.added_yesterday_on, dateKey)
+                                                else -> stringResource(R.string.added_on, dateKey)
+                                            }
                                             Text(
-                                                text = "🗓️ " + stringResource(R.string.added_on, movie.createdAt ?: ""),
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                                color = MaterialTheme.colorScheme.onBackground
+                                                text = headerText,
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Surface(
+                                                shape = RoundedCornerShape(50),
+                                                color = MaterialTheme.colorScheme.background.copy(alpha = 0.7f)
+                                            ) {
+                                                Text(
+                                                    text = section.movies.size.toString(),
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                            if (dateKey != null) {
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Icon(
+                                                    painter = painterResource(id = R.drawable.ic_edit),
+                                                    contentDescription = stringResource(R.string.edit_group_date_desc),
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // Add movie directly to this date
+                                    if (dateKey != null) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                                                .border(1.dp, subtleBorder, CircleShape)
+                                                .clickable { onAddMovieClick(dateKey) }
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(id = R.drawable.ic_add),
+                                                contentDescription = stringResource(R.string.add_to_this_date_desc, dateKey),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
                                             )
                                         }
                                     }
                                 }
+                            }
 
+                            items(
+                                items = section.movies,
+                                key = { movie -> "${dateKey ?: "no_date"}_${movie.id}_${movie.title ?: ""}" }
+                            ) { movie ->
+                                val isSelected = movie.id in selectedMovieIds
                                 MovieListItemCard(
                                     movie = movie,
                                     usersList = usersList,
                                     isEditMode = isEditMode,
-                                    onMovieClick = onMovieClick,
-                                    onDeleteClick = { onDeleteMovieClick(index, movie) },
+                                    isSelected = isSelected,
+                                    onCardClick = { view ->
+                                        if (isEditMode) {
+                                            onToggleMovieSelection(movie.id)
+                                        } else {
+                                            onMovieClick(movie, view)
+                                        }
+                                    },
+                                    onEditDateClick = {
+                                        onOpenDateEditMode(
+                                            DateEditMode.SingleMovie(
+                                                movie = movie,
+                                                currentDate = movie.createdAt
+                                            )
+                                        )
+                                    },
+                                    onDeleteClick = { onDeleteMovieClick(movie) },
                                     onUpdateAddedBy = { newAddedBy -> onUpdateAddedBy(movie, newAddedBy) }
                                 )
                             }
@@ -540,38 +739,114 @@ fun MovieListScreen(
                 }
             }
 
-            // Modern Centered Floating Action Pill
-            Surface(
-                onClick = onAddMovieClick,
-                shape = RoundedCornerShape(28.dp),
-                color = MaterialTheme.colorScheme.primary,
-                shadowElevation = 8.dp,
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 24.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp)
+            // Bottom Floating Action Bar: Multi-select Move OR Add Movies
+            if (isEditMode && selectedMovieIds.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                    shadowElevation = 10.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 20.dp)
                 ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_add),
-                        contentDescription = stringResource(R.string.add_movies_button),
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.add_movies_button),
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.selected_movies_count, selectedMovieIds.size),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Button(
+                            onClick = {
+                                val firstSelected = movies.firstOrNull { it.id in selectedMovieIds }
+                                onOpenDateEditMode(
+                                    DateEditMode.SelectedMovies(
+                                        movieIds = selectedMovieIds,
+                                        count = selectedMovieIds.size,
+                                        initialDate = firstSelected?.createdAt
+                                    )
+                                )
+                            },
+                            shape = RoundedCornerShape(22.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_edit_calendar),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.move_selected_to_date),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                        IconButton(
+                            onClick = onClearSelection,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_close),
+                                contentDescription = stringResource(R.string.clear),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            } else {
+                Surface(
+                    onClick = { onAddMovieClick(null) },
+                    shape = RoundedCornerShape(28.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    shadowElevation = 8.dp,
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 24.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_add),
+                            contentDescription = stringResource(R.string.add_movies_button),
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.add_movies_button),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
                 }
             }
         }
+    }
+
+    // Edit Added Date / Move to Date Bottom Sheet
+    if (dateEditMode != null) {
+        EditAddedDateBottomSheet(
+            mode = dateEditMode,
+            existingDates = existingDates,
+            onDismiss = onDismissDateEditSheet,
+            onConfirmDate = { newDate -> onConfirmDateEdit(dateEditMode, newDate) }
+        )
     }
 
     // Modal Bottom Sheet Options
@@ -684,26 +959,37 @@ fun MovieListItemCard(
     movie: Movie,
     usersList: List<String>,
     isEditMode: Boolean,
-    onMovieClick: (Movie, View?) -> Unit,
+    isSelected: Boolean,
+    onCardClick: (View?) -> Unit,
+    onEditDateClick: () -> Unit,
     onDeleteClick: () -> Unit,
     onUpdateAddedBy: (String) -> Unit
 ) {
     var expandedUserMenu by remember { mutableStateOf(false) }
     var posterViewRef by remember { mutableStateOf<View?>(null) }
 
+    val cardColor = if (isSelected) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+    val cardBorderColor = if (isSelected) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+    }
+
     Card(
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        ),
+        colors = CardDefaults.cardColors(containerColor = cardColor),
         modifier = Modifier
             .fillMaxWidth()
             .border(
-                1.dp,
-                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                RoundedCornerShape(16.dp)
+                width = if (isSelected) 1.5.dp else 1.dp,
+                color = cardBorderColor,
+                shape = RoundedCornerShape(16.dp)
             )
-            .clickable { onMovieClick(movie, posterViewRef) }
+            .clickable { onCardClick(posterViewRef) }
     ) {
         Row(
             modifier = Modifier
@@ -717,20 +1003,18 @@ fun MovieListItemCard(
                 onViewCreated = { view -> posterViewRef = view },
                 onClick = { view ->
                     posterViewRef = view
-                    onMovieClick(movie, view)
+                    onCardClick(view)
                 },
                 modifier = Modifier
-                    .width(105.dp)
-                    .height(155.dp)
+                    .width(92.dp)
+                    .height(138.dp)
             )
 
             Spacer(modifier = Modifier.width(14.dp))
 
             // Movie Info Details
             val currentLanguage = LanguageManager.getLanguage(LocalContext.current)
-            Column(
-                modifier = Modifier.weight(1f)
-            ) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = movie.getDisplayTitle(currentLanguage),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
@@ -745,24 +1029,41 @@ fun MovieListItemCard(
                     if (!movie.releaseDate.isNullOrEmpty()) {
                         val year = if (movie.releaseDate!!.length >= 4) movie.releaseDate!!.substring(0, 4) else movie.releaseDate
                         Text(
-                            text = "($year)",
+                            text = year ?: "",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        if (movie.voteAverage > 0) {
+                            Text(
+                                text = " • ",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                            )
+                        }
                     }
 
                     if (movie.voteAverage > 0) {
                         Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
+                            color = MaterialTheme.colorScheme.background.copy(alpha = 0.7f),
                             shape = RoundedCornerShape(6.dp)
                         ) {
-                            Text(
-                                text = "⭐ ${String.format(Locale.getDefault(), "%.1f", movie.voteAverage)}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_star_filled),
+                                    contentDescription = null,
+                                    tint = Color(0xFFF1C111),
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = String.format(Locale.getDefault(), "%.1f", movie.voteAverage),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color(0xFFF1C111)
+                                )
+                            }
                         }
                     }
                 }
@@ -777,40 +1078,52 @@ fun MovieListItemCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        lineHeight = 18.sp
+                        lineHeight = 16.sp
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                 }
 
-                // Added By Selector Dropdown / Chip
+                // Added By Selector Pill Chip
                 Box {
                     val commonLabel = stringResource(R.string.common_user)
                     val currentAddedBy: String = if (!movie.addedBy.isNullOrEmpty()) movie.addedBy!! else commonLabel
-                    AssistChip(
+                    val dotColor = remember(currentAddedBy, usersList) {
+                        val palette = listOf(
+                            Color(0xFFE50914),
+                            Color(0xFF438FFF),
+                            Color(0xFFF1C111),
+                            Color(0xFF4CAF50)
+                        )
+                        val idx = usersList.indexOf(currentAddedBy)
+                        if (idx >= 0) palette[idx % palette.size] else Color(0xFFE50914)
+                    }
+
+                    Surface(
                         onClick = { expandedUserMenu = true },
-                        label = {
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = stringResource(R.string.added_by_user, currentAddedBy),
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                        },
-                        trailingIcon = {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_edit),
-                                contentDescription = null,
-                                modifier = Modifier.size(12.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        },
-                        colors = AssistChipDefaults.assistChipColors(
-                            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
-                        ),
-                        border = AssistChipDefaults.assistChipBorder(
-                            enabled = true,
-                            borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
-                        )
-                    )
+                        }
+                    }
 
                     DropdownMenu(
                         expanded = expandedUserMenu,
@@ -845,16 +1158,55 @@ fun MovieListItemCard(
                 }
             }
 
-            if (isEditMode) {
-                IconButton(
-                    onClick = onDeleteClick,
-                    modifier = Modifier.padding(start = 4.dp)
+            Spacer(modifier = Modifier.width(8.dp))
+
+            // Right Action Column: Calendar-Edit button (always visible) + Delete in edit mode
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f),
+                            shape = CircleShape
+                        )
+                        .clickable(onClick = onEditDateClick)
                 ) {
                     Icon(
-                        painter = painterResource(id = R.drawable.ic_delete),
-                        contentDescription = stringResource(R.string.delete),
-                        tint = Color(0xFFBA1A1A)
+                        painter = painterResource(id = R.drawable.ic_edit_calendar),
+                        contentDescription = stringResource(R.string.edit_movie_date_desc),
+                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(18.dp)
                     )
+                }
+
+                if (isEditMode) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFBA1A1A).copy(alpha = 0.14f))
+                            .border(1.dp, Color(0xFFBA1A1A).copy(alpha = 0.4f), CircleShape)
+                            .clickable(onClick = onDeleteClick)
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_delete),
+                            contentDescription = stringResource(R.string.delete),
+                            tint = Color(0xFFBA1A1A),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }
