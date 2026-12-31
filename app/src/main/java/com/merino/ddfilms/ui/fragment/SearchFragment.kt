@@ -689,6 +689,7 @@ fun SearchScreen(
                         }
                     }
                 } else {
+                    val addedMoviesIdSet = remember(addedMoviesIds) { addedMoviesIds.toSet() }
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(3),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
@@ -700,7 +701,7 @@ fun SearchScreen(
                             MovieGridItem(
                                 movie = movie,
                                 isAddMode = isAddMode,
-                                isAdded = addedMoviesIds.contains(movie.id),
+                                isAdded = movie.id in addedMoviesIdSet,
                                 onAddClick = { onAddClick(movie) },
                                 onRemoveClick = { onRemoveClick(movie) },
                                 onMovieClick = { view -> onMovieClick(movie, view) }

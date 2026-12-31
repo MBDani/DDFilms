@@ -277,7 +277,7 @@ fun PopularScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        items(rail1Movies) { movie ->
+                        items(rail1Movies, key = { it.id }) { movie ->
                             MoviePosterCard(
                                 movie = movie,
                                 onClick = { view ->
@@ -309,7 +309,7 @@ fun PopularScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        items(rail2Movies) { movie ->
+                        items(rail2Movies, key = { it.id }) { movie ->
                             MoviePosterCard(
                                 movie = movie,
                                 onClick = { view ->

@@ -4,11 +4,13 @@ import android.app.Application
 import android.content.Context
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
+import com.merino.ddfilms.api.TMDBClient
 import com.merino.ddfilms.utils.PreferencesSanitizer
 
 class DDFilmsApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        TMDBClient.initCache(this)
         val preferences = getSharedPreferences("Preferences", Context.MODE_PRIVATE)
         PreferencesSanitizer.purgeLegacyData(preferences)
         val themeMode = preferences.getString("theme_mode", "system") ?: "system"

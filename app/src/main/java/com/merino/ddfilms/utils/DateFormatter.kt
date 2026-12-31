@@ -17,15 +17,14 @@ class DateFormatter {
         if (reviewDate.isNullOrEmpty()) return ""
 
         // If already formatted as dd/MM/yyyy, return directly
-        if (reviewDate.matches(Regex("""\d{2}/\d{2}/\d{4}"""))) {
+        if (FORMATTED_DATE_REGEX.matches(reviewDate)) {
             return reviewDate
         }
 
-        val outputFormat = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
+        val outputFormat = outputDateFormat.get()!!
 
         try {
-            val inputFormat = SimpleDateFormat(SDF_PATTERN, SDF_LOCALE)
-            val date = inputFormat.parse(reviewDate)
+            val date = inputDateFormat.get()!!.parse(reviewDate)
             if (date != null) {
                 return outputFormat.format(date)
             }
@@ -92,15 +91,28 @@ class DateFormatter {
 
     fun parseDateToString(dateString: String?): Date {
         if (dateString == null) return Date(0)
-        try {
-            val sdf = SimpleDateFormat(SDF_PATTERN, SDF_LOCALE)
-            return sdf.parse(dateString) ?: Date(0)
+        return try {
+            inputDateFormat.get()!!.parse(dateString) ?: Date(0)
         } catch (e: ParseException) {
-            return Date(0)
+            Date(0)
         }
     }
 
     companion object {
+        private const val SDF_PATTERN_CONST = "EEE MMM dd HH:mm:ss z yyyy"
         private val SDF_LOCALE = Locale.ENGLISH
+        private val FORMATTED_DATE_REGEX = Regex("""\d{2}/\d{2}/\d{4}""")
+
+        private val inputDateFormat = object : ThreadLocal<SimpleDateFormat>() {
+            override fun initialValue(): SimpleDateFormat {
+                return SimpleDateFormat(SDF_PATTERN_CONST, SDF_LOCALE)
+            }
+        }
+
+        private val outputDateFormat = object : ThreadLocal<SimpleDateFormat>() {
+            override fun initialValue(): SimpleDateFormat {
+                return SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
+            }
+        }
     }
 }
