@@ -647,8 +647,36 @@ class FirebaseManager {
 
     fun updateReview(review: Review, callback: TaskCompletionCallback<Review>) {
         firebaseFirestore.collection("reviews").document(review.id!!).set(review)
-            .addOnSuccessListener { callback.onComplete(review, null) }
+            .addOnSuccessListener {
+                notifyReviewUpdated(review)
+                callback.onComplete(review, null)
+            }
             .addOnFailureListener { e -> callback.onComplete(null, Exception("Error al actualizar reseña", e)) }
+    }
+
+    private fun notifyReviewUpdated(review: Review) {
+        val movieTitleEs = review.movieTitle ?: "una película"
+        val movieTitleEn = review.movieTitle ?: "a movie"
+        val authorNameEs = review.userName ?: "Un usuario"
+        val authorNameEn = review.userName ?: "A user"
+        val senderUid = review.userId ?: getCurrentUserUID()
+
+        val notifData = HashMap<String, Any?>()
+        notifData["type"] = "REVIEW_UPDATED"
+        notifData["title"] = "Reseña actualizada en DDFilms"
+        notifData["body"] = "$authorNameEs ha actualizado su reseña de \"$movieTitleEs\""
+        notifData["titleEs"] = "Reseña actualizada en DDFilms"
+        notifData["titleEn"] = "Review updated on DDFilms"
+        notifData["bodyEs"] = "$authorNameEs ha actualizado su reseña de \"$movieTitleEs\""
+        notifData["bodyEn"] = "$authorNameEn updated their review of \"$movieTitleEn\""
+        notifData["senderUid"] = senderUid
+        notifData["senderName"] = authorNameEs
+        notifData["targetUserIds"] = emptyList<String>()
+        notifData["isGlobal"] = true
+        notifData["movieId"] = review.movieId
+        notifData["createdAt"] = System.currentTimeMillis()
+
+        PushNotificationClient.sendNotification(notifData)
     }
 
     fun deleteReview(reviewId: String, callback: TaskCompletionCallback<Boolean>) {
