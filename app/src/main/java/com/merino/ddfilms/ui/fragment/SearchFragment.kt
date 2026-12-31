@@ -52,11 +52,17 @@ import com.merino.ddfilms.model.Movie
 import com.merino.ddfilms.model.MovieDetails
 import com.merino.ddfilms.model.SearchResponse
 import com.merino.ddfilms.ui.MovieDetailActivity
+import com.merino.ddfilms.ui.components.DateEditMode
+import com.merino.ddfilms.ui.components.EditAddedDateBottomSheet
 import com.merino.ddfilms.ui.components.MoviePosterCard
 import com.merino.ddfilms.ui.theme.CinematicTheme
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.platform.LocalContext
 import com.merino.ddfilms.utils.AnalyticsHelper
+import com.merino.ddfilms.utils.ExistingDateOption
 import com.merino.ddfilms.utils.LanguageManager
+import com.merino.ddfilms.utils.MovieDateUtils
+import com.merino.ddfilms.utils.StringUtils
 import com.merino.ddfilms.utils.Utils.showMessage
 import retrofit2.Call
 import retrofit2.Callback
@@ -88,6 +94,9 @@ class SearchFragment : Fragment() {
     private var collection: String? = null
     private var documentID: String? = null
     private var listName: String? = null
+    private val selectedAddedDateState = mutableStateOf(MovieDateUtils.todayFormatted())
+    private val existingListDatesState = mutableStateOf<List<ExistingDateOption>>(emptyList())
+    private val isDateSheetOpenState = mutableStateOf(false)
 
     private val genresList = listOf(
         GenreItem(null, R.string.genre_all),
@@ -141,6 +150,11 @@ class SearchFragment : Fragment() {
                 isAddMode = true
                 moviesIdListState.value = moviesID.toList()
             }
+            val initialAddedDate = args.getString("initialAddedDate")
+            if (!initialAddedDate.isNullOrBlank()) {
+                selectedAddedDateState.value = MovieDateUtils.normalizeDateString(initialAddedDate)
+                    ?: MovieDateUtils.todayFormatted()
+            }
         }
     }
 
@@ -187,6 +201,16 @@ class SearchFragment : Fragment() {
                         moviesList = moviesListState.value,
                         isLoading = isLoadingState.value,
                         isAddMode = isAddMode,
+                        isMovieListCollection = (collection == StringUtils.MOVIE_LIST),
+                        selectedAddedDate = selectedAddedDateState.value,
+                        existingListDates = existingListDatesState.value,
+                        isDateSheetOpen = isDateSheetOpenState.value,
+                        onOpenDateSheet = { isDateSheetOpenState.value = true },
+                        onDismissDateSheet = { isDateSheetOpenState.value = false },
+                        onConfirmAddedDate = { newDate ->
+                            selectedAddedDateState.value = newDate
+                            isDateSheetOpenState.value = false
+                        },
                         addedMoviesIds = moviesIdListState.value,
                         onAddClick = { movie -> addMovie(movie) },
                         onRemoveClick = { movie -> deleteMovie(movie) },
@@ -225,6 +249,9 @@ class SearchFragment : Fragment() {
                     val newIds = movies.map { it.id }
                     if (moviesIdListState.value != newIds) {
                         moviesIdListState.value = newIds
+                    }
+                    if (col == StringUtils.MOVIE_LIST) {
+                        existingListDatesState.value = MovieDateUtils.extractExistingDatesDesc(movies)
                     }
                 }
             }
@@ -388,7 +415,8 @@ class SearchFragment : Fragment() {
     }
 
     private fun saveMovieToList(col: String, doc: String, movie: Movie, name: String) {
-        firebaseManager.addMovieToList(col, doc, movie) { result, error ->
+        val addedDate = if (col == StringUtils.MOVIE_LIST) selectedAddedDateState.value else null
+        firebaseManager.addMovieToList(col, doc, movie, addedDate) { result, error ->
             if (error != null) {
                 showMessage(context, error.message)
             } else if (result != null) {
@@ -397,6 +425,17 @@ class SearchFragment : Fragment() {
                 val currentList = moviesIdListState.value.toMutableList()
                 currentList.add(movie.id)
                 moviesIdListState.value = currentList
+                if (col == StringUtils.MOVIE_LIST && addedDate != null) {
+                    val updatedDates = existingListDatesState.value.toMutableList()
+                    val idx = updatedDates.indexOfFirst { it.date == addedDate }
+                    if (idx >= 0) {
+                        updatedDates[idx] = updatedDates[idx].copy(movieCount = updatedDates[idx].movieCount + 1)
+                    } else {
+                        updatedDates.add(ExistingDateOption(date = addedDate, movieCount = 1))
+                        updatedDates.sortByDescending { MovieDateUtils.parseLocalDateOrNull(it.date) }
+                    }
+                    existingListDatesState.value = updatedDates
+                }
             }
         }
     }
@@ -445,6 +484,13 @@ fun SearchScreen(
     moviesList: List<Movie>,
     isLoading: Boolean,
     isAddMode: Boolean,
+    isMovieListCollection: Boolean = false,
+    selectedAddedDate: String = MovieDateUtils.todayFormatted(),
+    existingListDates: List<ExistingDateOption> = emptyList(),
+    isDateSheetOpen: Boolean = false,
+    onOpenDateSheet: () -> Unit = {},
+    onDismissDateSheet: () -> Unit = {},
+    onConfirmAddedDate: (String) -> Unit = {},
     addedMoviesIds: List<Int>,
     onAddClick: (Movie) -> Unit,
     onRemoveClick: (Movie) -> Unit,
@@ -484,6 +530,69 @@ fun SearchScreen(
                 selectedGenreId = selectedGenreId,
                 onGenreSelected = onGenreSelected
             )
+
+            // Adding Date Selector Bar (only when adding to a custom movie list)
+            if (isAddMode && isMovieListCollection) {
+                val dateText = if (MovieDateUtils.isToday(selectedAddedDate)) {
+                    stringResource(R.string.adding_with_date_today, selectedAddedDate)
+                } else {
+                    selectedAddedDate
+                }
+                Surface(
+                    onClick = onOpenDateSheet,
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_calendar_today),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.adding_with_date_label, dateText),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_edit_calendar),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = stringResource(R.string.change_date_action),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             // Active Filters Summary Bar
             AnimatedVisibility(visible = hasActiveFilters) {
@@ -616,6 +725,16 @@ fun SearchScreen(
                 ratingOptions = ratingOptions,
                 onDismiss = onDismissFilterSheet,
                 onResetFilters = onResetFilters
+            )
+        }
+
+        // Preselect Added Date Bottom Sheet
+        if (isDateSheetOpen) {
+            EditAddedDateBottomSheet(
+                mode = DateEditMode.PreselectForAdd(selectedAddedDate),
+                existingDates = existingListDates,
+                onDismiss = onDismissDateSheet,
+                onConfirmDate = onConfirmAddedDate
             )
         }
     }
