@@ -328,6 +328,7 @@
     <string name="actor_gender_non_binary">Non-binary</string>
     <string name="actor_no_link_app">No app available to open this link.</string>
     <string name="actor_awards_title">Awards &amp; Honors</string>
+    <string name="actor_award_career_note">Honour for their career, not a single film</string>
     <string name="actor_awards_oscar_singular">1 Oscar</string>
     <string name="actor_awards_oscar_plural">%d Oscars</string>
     <string name="actor_awards_total_singular">1 award</string>

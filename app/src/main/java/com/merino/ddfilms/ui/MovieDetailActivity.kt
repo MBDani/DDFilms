@@ -53,6 +53,7 @@ import com.merino.ddfilms.R
 import com.merino.ddfilms.api.FirebaseManager
 import com.merino.ddfilms.api.TMDBClient
 import com.merino.ddfilms.api.TMDBService
+import com.merino.ddfilms.api.WikidataAwardsClient
 import com.merino.ddfilms.configuration.ApiKeyManager
 import com.merino.ddfilms.model.Credits
 import com.merino.ddfilms.model.Movie
@@ -747,6 +748,9 @@ class MovieDetailActivity : AppCompatActivity() {
                     directorState.value = dir
                     directorTextView.text = getString(R.string.director_label, dir ?: getString(R.string.unknown_director))
                     applyCreditsIfReady()
+                    if (!resCredits.cast.isNullOrEmpty()) {
+                        WikidataAwardsClient.warmUp()
+                    }
                 }
                 checkLoadingState()
             }

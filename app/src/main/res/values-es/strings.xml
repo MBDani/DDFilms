@@ -328,6 +328,7 @@
     <string name="actor_gender_non_binary">No binario</string>
     <string name="actor_no_link_app">No hay aplicación disponible para abrir este enlace.</string>
     <string name="actor_awards_title">Premios y Reconocimientos</string>
+    <string name="actor_award_career_note">Reconocimiento a su carrera, no a una película concreta</string>
     <string name="actor_awards_oscar_singular">1 Óscar</string>
     <string name="actor_awards_oscar_plural">%d Óscars</string>
     <string name="actor_awards_total_singular">1 premio</string>

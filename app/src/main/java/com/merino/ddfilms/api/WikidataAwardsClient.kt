@@ -1,5 +1,6 @@
 package com.merino.ddfilms.api
 
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import com.merino.ddfilms.model.PersonAward
@@ -17,6 +18,8 @@ object WikidataAwardsClient {
 
     private const val SPARQL_ENDPOINT = "https://query.wikidata.org/sparql"
     private const val USER_AGENT = "DDFilmsAndroidApp/1.0 (https://github.com/MBDani/DDFilms)"
+    private const val PREFS_NAME = "wikidata_awards_cache"
+    private const val CACHE_TTL_MS = 7L * 24 * 60 * 60 * 1000
 
     private val WIKIDATA_ID_REGEX = Regex("^Q\\d+$")
     private val IMDB_ID_REGEX = Regex("^nm\\d+$")
@@ -30,7 +33,51 @@ object WikidataAwardsClient {
             .build()
     }
 
+    /**
+     * Opens the TLS connection to Wikidata in advance so the real query skips the handshake.
+     */
+    fun warmUp() {
+        val request = Request.Builder()
+            .url("https://query.wikidata.org/")
+            .header("User-Agent", USER_AGENT)
+            .head()
+            .build()
+        client.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {}
+            override fun onResponse(call: Call, response: Response) {
+                response.close()
+            }
+        })
+    }
+
+    /**
+     * Fastest path: looks the person up through the TMDB person id (Wikidata property P4985),
+     * so it can start in parallel with the TMDB request instead of waiting for it.
+     */
+    fun fetchAwardsByTmdbPersonId(
+        context: Context,
+        tmdbPersonId: Int,
+        languageCode: String,
+        onResult: (List<PersonAward>) -> Unit
+    ) {
+        if (tmdbPersonId <= 0) {
+            mainHandler.post { onResult(emptyList()) }
+            return
+        }
+        execute(
+            context = context,
+            cacheId = "tmdb_$tmdbPersonId",
+            subjectPattern = "?person wdt:P4985 \"$tmdbPersonId\" . ?person p:P166 ?stmt .",
+            languageCode = languageCode,
+            onResult = onResult
+        )
+    }
+
+    /**
+     * Fallback path using the Wikidata Q-id or IMDb id returned by TMDB external_ids.
+     */
     fun fetchAwards(
+        context: Context,
         wikidataId: String?,
         imdbId: String?,
         languageCode: String,
@@ -39,19 +86,41 @@ object WikidataAwardsClient {
         val cleanWikidataId = wikidataId?.trim()?.takeIf { WIKIDATA_ID_REGEX.matches(it) }
         val cleanImdbId = imdbId?.trim()?.takeIf { IMDB_ID_REGEX.matches(it) }
 
-        val subjectPattern = when {
-            cleanWikidataId != null -> "wd:$cleanWikidataId p:P166 ?stmt ."
-            cleanImdbId != null -> "?person wdt:P345 \"$cleanImdbId\" . ?person p:P166 ?stmt ."
+        val (cacheId, subjectPattern) = when {
+            cleanWikidataId != null -> "wd_$cleanWikidataId" to "wd:$cleanWikidataId p:P166 ?stmt ."
+            cleanImdbId != null -> "imdb_$cleanImdbId" to "?person wdt:P345 \"$cleanImdbId\" . ?person p:P166 ?stmt ."
             else -> {
                 mainHandler.post { onResult(emptyList()) }
                 return
             }
         }
+        execute(context, cacheId, subjectPattern, languageCode, onResult)
+    }
 
-        val languages = if (languageCode.startsWith("es", ignoreCase = true)) {
-            "es,en,mul"
-        } else {
-            "en,mul"
+    private fun execute(
+        context: Context,
+        cacheId: String,
+        subjectPattern: String,
+        languageCode: String,
+        onResult: (List<PersonAward>) -> Unit
+    ) {
+        val languages = if (languageCode.startsWith("es", ignoreCase = true)) "es,en,mul" else "en,mul"
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val cacheKey = "${cacheId}_${languages.substringBefore(',')}"
+
+        // Disk cache: awards almost never change, so reuse them for a week.
+        val cachedJson = prefs.getString("json_$cacheKey", null)
+        val cachedAt = prefs.getLong("time_$cacheKey", 0L)
+        if (cachedJson != null && System.currentTimeMillis() - cachedAt < CACHE_TTL_MS) {
+            Thread {
+                val awards = try {
+                    PersonUtils.parseAndRankAwards(cachedJson)
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                mainHandler.post { onResult(awards) }
+            }.start()
+            return
         }
 
         val query = """
@@ -89,15 +158,20 @@ object WikidataAwardsClient {
 
             override fun onResponse(call: Call, response: Response) {
                 response.use { res ->
-                    val awards = if (res.isSuccessful) {
+                    var awards: List<PersonAward> = emptyList()
+                    if (res.isSuccessful) {
                         try {
                             val body = res.body?.string().orEmpty()
-                            if (body.isNotBlank()) PersonUtils.parseAndRankAwards(body) else emptyList()
+                            if (body.isNotBlank()) {
+                                awards = PersonUtils.parseAndRankAwards(body)
+                                prefs.edit()
+                                    .putString("json_$cacheKey", body)
+                                    .putLong("time_$cacheKey", System.currentTimeMillis())
+                                    .apply()
+                            }
                         } catch (_: Exception) {
-                            emptyList()
+                            awards = emptyList()
                         }
-                    } else {
-                        emptyList()
                     }
                     mainHandler.post { onResult(awards) }
                 }

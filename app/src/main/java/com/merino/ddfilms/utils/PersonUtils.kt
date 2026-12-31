@@ -342,6 +342,15 @@ object PersonUtils {
             "kennedy center", "venice", "venecia", "cannes", "independent spirit"
         )
 
+        // Honorary / lifetime honours are given for a whole career, never for a single film.
+        val careerKeywords = listOf(
+            "honorific", "honorary", "honorifico", "honorario", "de honor", "d'honneur",
+            "lifetime", "trayectoria", "toda una vida", "carrera", "thalberg",
+            "kennedy center", "cecil b", "hersholt", "career", "achievement",
+            "orden ", "order of ", "medalla", "medal", "legion de honor", "legion d'honneur",
+            "salon de la fama", "hall of fame", "paseo de la fama", "walk of fame"
+        )
+
         val root = try {
             JsonParser.parseString(sparqlJson).asJsonObject
         } catch (_: Exception) {
@@ -377,6 +386,7 @@ object PersonUtils {
 
             val isOscar = normalizedTitle.contains("oscar") || normalizedTitle.contains("academy award")
             val isMajor = isOscar || majorKeywords.any { normalizedTitle.contains(it) }
+            val isCareer = careerKeywords.any { normalizedTitle.contains(it) }
 
             awards.add(
                 PersonAward(
@@ -385,17 +395,47 @@ object PersonUtils {
                     workTitle = workTitle,
                     workTmdbId = workTmdbId,
                     isOscar = isOscar,
-                    isMajorAward = isMajor
+                    isMajorAward = isMajor,
+                    isCareerAward = isCareer
                 )
             )
         }
 
-        return awards.sortedWith(
+        // Drop redundant generic umbrella entries (e.g. "Premios Globo de Oro" with no work)
+        // when a more specific award from the same family exists in the same year.
+        val filtered = awards.filter { award ->
+            if (award.workTitle != null || award.isCareerAward || award.year == null) {
+                true
+            } else {
+                val core = extractCoreAwardFamily(normalizeForSearch(award.title))
+                if (core.length < 4) {
+                    true
+                } else {
+                    val normAward = normalizeForSearch(award.title)
+                    awards.none { other ->
+                        other !== award &&
+                            other.year == award.year &&
+                            normalizeForSearch(other.title).let { otherNorm ->
+                                otherNorm.length > normAward.length && otherNorm.contains(core)
+                            }
+                    }
+                }
+            }
+        }
+
+        return filtered.sortedWith(
             compareByDescending<PersonAward> { it.isOscar }
                 .thenByDescending { it.isMajorAward }
                 .thenByDescending { it.year ?: Int.MIN_VALUE }
                 .thenBy { normalizeForSearch(it.title) }
         )
+    }
+
+    private fun extractCoreAwardFamily(normalizedTitle: String): String {
+        return normalizedTitle
+            .replace(Regex("^(premios|premio)\\s+"), "")
+            .replace(Regex("\\s+(awards|award)$"), "")
+            .trim()
     }
 
     fun localizeAwardWorkTitles(

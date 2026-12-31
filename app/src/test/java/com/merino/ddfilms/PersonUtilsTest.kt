@@ -290,4 +290,49 @@ class PersonUtilsTest {
         assertEquals(listOf(20), PersonUtils.filterCrewCredits(crew, "2014").map { it.id })
         assertTrue(PersonUtils.filterCrewCredits(crew, "Avatar").isEmpty())
     }
+
+    @Test
+    fun parseAndRankAwards_marksHonoraryCareerAwardsAndDropsGenericSameYearDuplicates() {
+        val tomCruiseSampleJson = """
+            {
+              "results": {
+                "bindings": [
+                  {
+                    "awardLabel": {"value": "Óscar honorífico"},
+                    "year": {"value": "2025"}
+                  },
+                  {
+                    "awardLabel": {"value": "Palma de Honor"},
+                    "year": {"value": "2022"}
+                  },
+                  {
+                    "awardLabel": {"value": "Globo de Oro al mejor actor - Drama"},
+                    "year": {"value": "1990"},
+                    "workLabel": {"value": "Nacido el 4 de julio"},
+                    "tmdbMovieId": {"value": "2604"}
+                  },
+                  {
+                    "awardLabel": {"value": "Premios Globo de Oro"},
+                    "year": {"value": "1990"}
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val awards = PersonUtils.parseAndRankAwards(tomCruiseSampleJson)
+        assertEquals(3, awards.size)
+
+        val oscarHonorary = awards.first { it.title == "Óscar honorífico" }
+        assertTrue(oscarHonorary.isOscar)
+        assertTrue(oscarHonorary.isCareerAward)
+        assertNull(oscarHonorary.workTitle)
+
+        val palma = awards.first { it.title == "Palma de Honor" }
+        assertTrue(palma.isCareerAward)
+
+        val goldenGlobe = awards.first { it.title == "Globo de Oro al mejor actor - Drama" }
+        assertEquals(false, goldenGlobe.isCareerAward)
+        assertEquals("Nacido el 4 de julio", goldenGlobe.workTitle)
+    }
 }

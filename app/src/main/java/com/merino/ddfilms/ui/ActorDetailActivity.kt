@@ -195,6 +195,11 @@ class ActorDetailActivity : AppCompatActivity() {
     private var transitionFinished = false
     private var isStickyBarVisible = false
     private var pendingBodyPayload: Pair<PersonDetails, PreparedActorData>? = null
+    private var rawAwards: List<PersonAward>? = null
+    private var awardsDetails: PersonDetails? = null
+    private var awardsFallbackTried = false
+    private var pendingAwards: List<PersonAward>? = null
+    private var finalAwards: List<PersonAward>? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
     companion object {
@@ -237,11 +242,83 @@ class ActorDetailActivity : AppCompatActivity() {
     }
 
     private fun applyPendingBodyIfReady() {
-        if (transitionFinished) {
-            val payload = pendingBodyPayload ?: return
+        if (!transitionFinished) return
+        pendingBodyPayload?.let { payload ->
             pendingBodyPayload = null
             applyActorPayload(payload.first, payload.second)
         }
+        pendingAwards?.let { awards ->
+            pendingAwards = null
+            deliverAwards(awards)
+        }
+    }
+
+    /** Starts the Wikidata lookup by TMDB person id, in parallel with the TMDB request. */
+    private fun startAwardsFetchEarly() {
+        isAwardsLoadingState.value = true
+        WikidataAwardsClient.fetchAwardsByTmdbPersonId(
+            context = this,
+            tmdbPersonId = personId,
+            languageCode = LanguageManager.getTmdbLanguage(this)
+        ) { raw ->
+            if (isDestroyed || isFinishing) return@fetchAwardsByTmdbPersonId
+            rawAwards = raw
+            publishAwards()
+        }
+    }
+
+    private fun publishAwards() {
+        val raw = rawAwards ?: return
+        val details = awardsDetails
+        val tmdbLang = LanguageManager.getTmdbLanguage(this)
+
+        if (raw.isEmpty()) {
+            if (details == null) return // wait for TMDB to offer a fallback id
+            if (!awardsFallbackTried) {
+                awardsFallbackTried = true
+                val wikidataId = details.externalIds?.wikidataId
+                val imdbId = details.externalIds?.imdbId ?: details.imdbId
+                if (!wikidataId.isNullOrBlank() || !imdbId.isNullOrBlank()) {
+                    WikidataAwardsClient.fetchAwards(this, wikidataId, imdbId, tmdbLang) { fallback ->
+                        if (isDestroyed || isFinishing) return@fetchAwards
+                        rawAwards = fallback
+                        publishAwards()
+                    }
+                    return
+                }
+            }
+            deliverAwards(emptyList())
+            return
+        }
+
+        if (details == null) {
+            // Show the awards right away; titles get localized as soon as TMDB answers.
+            deliverAwards(raw)
+            return
+        }
+
+        prepExecutor.execute {
+            val localized = PersonUtils.localizeAwardWorkTitles(
+                awards = raw,
+                cast = details.movieCredits?.cast,
+                crew = details.movieCredits?.crew
+            )
+            mainHandler.post {
+                if (isDestroyed || isFinishing) return@post
+                deliverAwards(localized)
+            }
+        }
+    }
+
+    private fun deliverAwards(awards: List<PersonAward>) {
+        finalAwards = awards
+        if (!transitionFinished) {
+            pendingAwards = awards
+            return
+        }
+        awardsState.value = awards
+        isAwardsLoadingState.value = false
+        actorCache.get(cacheKey)?.let { actorCache.put(cacheKey, it.copy(awards = awards)) }
     }
 
     private fun applyActorPayload(details: PersonDetails, prepared: PreparedActorData) {
@@ -648,6 +725,9 @@ class ActorDetailActivity : AppCompatActivity() {
         }
 
         if (personId > 0) {
+            if (actorCache.get(cacheKey)?.awards == null) {
+                startAwardsFetchEarly()
+            }
             loadPersonData(forceRefresh = false)
         } else {
             isLoadingState.value = false
@@ -719,16 +799,25 @@ class ActorDetailActivity : AppCompatActivity() {
     }
 
     private fun loadPersonData(forceRefresh: Boolean) {
-        if (!forceRefresh) {
+        if (forceRefresh) {
+            rawAwards = null
+            awardsFallbackTried = false
+            pendingAwards = null
+            finalAwards = null
+            if (personId > 0) {
+                startAwardsFetchEarly()
+            }
+        } else {
             val cached = actorCache.get(cacheKey)
             if (cached != null) {
                 transitionFinished = true
+                awardsDetails = cached.details
                 applyActorPayload(cached.details, cached.prepared)
                 if (cached.awards != null) {
                     awardsState.value = cached.awards
                     isAwardsLoadingState.value = false
                 } else {
-                    fetchAwards(cached.details, LanguageManager.getTmdbLanguage(this))
+                    publishAwards()
                 }
                 return
             }
@@ -772,7 +861,7 @@ class ActorDetailActivity : AppCompatActivity() {
 
                     prepExecutor.execute {
                         val prepared = prepareActorData(details, fallbackProfile)
-                        actorCache.put(cacheKey, CachedActorData(details = details, prepared = prepared))
+                        actorCache.put(cacheKey, CachedActorData(details = details, prepared = prepared, awards = finalAwards))
 
                         mainHandler.post {
                             if (isDestroyed || isFinishing) return@post
@@ -781,7 +870,8 @@ class ActorDetailActivity : AppCompatActivity() {
                             } else {
                                 pendingBodyPayload = details to prepared
                             }
-                            fetchAwards(details, tmdbLang)
+                            awardsDetails = details
+                            publishAwards()
                             if (tmdbLang.startsWith("es", ignoreCase = true) && details.biography.isNullOrBlank()) {
                                 fetchEnglishBiographyFallback(tmdbService, apiKey, details, prepared)
                             }
@@ -828,41 +918,6 @@ class ActorDetailActivity : AppCompatActivity() {
             defaultSortedCrew = defaultCrew,
             topBackdropPath = topBackdrop
         )
-    }
-
-    private fun fetchAwards(details: PersonDetails, tmdbLang: String) {
-        val wikidataId = details.externalIds?.wikidataId
-        val imdbId = details.externalIds?.imdbId ?: details.imdbId
-        if (wikidataId.isNullOrBlank() && imdbId.isNullOrBlank()) {
-            awardsState.value = emptyList()
-            isAwardsLoadingState.value = false
-            return
-        }
-
-        isAwardsLoadingState.value = true
-        WikidataAwardsClient.fetchAwards(
-            wikidataId = wikidataId,
-            imdbId = imdbId,
-            languageCode = tmdbLang
-        ) { rawAwards ->
-            if (isDestroyed || isFinishing) return@fetchAwards
-            prepExecutor.execute {
-                val localizedAwards = PersonUtils.localizeAwardWorkTitles(
-                    awards = rawAwards,
-                    cast = details.movieCredits?.cast,
-                    crew = details.movieCredits?.crew
-                )
-                val existing = actorCache.get(cacheKey)
-                if (existing != null) {
-                    actorCache.put(cacheKey, existing.copy(awards = localizedAwards))
-                }
-                mainHandler.post {
-                    if (isDestroyed || isFinishing) return@post
-                    awardsState.value = localizedAwards
-                    isAwardsLoadingState.value = false
-                }
-            }
-        }
     }
 
     private fun fetchEnglishBiographyFallback(
@@ -1191,20 +1246,7 @@ private fun ActorDetailBody(
             modifier = Modifier.padding(horizontal = 16.dp)
         )
 
-        // 2. Awards & Honors Section (scoped read so only this section recomposes on Wikidata load)
-        AwardsSection(
-            awardsProvider = awardsProvider,
-            isAwardsLoadingProvider = isAwardsLoadingProvider,
-            expanded = awardsExpanded,
-            onToggleExpand = { awardsExpanded = !awardsExpanded },
-            isDark = isDark,
-            goldTextColor = goldTextColor,
-            cardContainerColor = cardContainerColor,
-            cardBorderColor = cardBorderColor,
-            modifier = Modifier.padding(horizontal = 16.dp)
-        )
-
-        // 3. Biography Card
+        // 2. Biography Card
         Spacer(modifier = Modifier.height(18.dp))
         if (isLoading && personDetails == null) {
             BiographySkeletonCard(modifier = Modifier.padding(horizontal = 16.dp))
@@ -1220,6 +1262,19 @@ private fun ActorDetailBody(
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
         }
+
+        // 3. Awards & Honors Section (below Biography for zero layout shift above the fold)
+        AwardsSection(
+            awardsProvider = awardsProvider,
+            isAwardsLoadingProvider = isAwardsLoadingProvider,
+            expanded = awardsExpanded,
+            onToggleExpand = { awardsExpanded = !awardsExpanded },
+            isDark = isDark,
+            goldTextColor = goldTextColor,
+            cardContainerColor = cardContainerColor,
+            cardBorderColor = cardBorderColor,
+            modifier = Modifier.padding(horizontal = 16.dp)
+        )
 
         // 4. Known For Carousel
         if (knownForMovies.isNotEmpty()) {
@@ -1853,6 +1908,16 @@ private fun AwardsCard(
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else if (award.isCareerAward) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = stringResource(R.string.actor_award_career_note),
+                                    fontSize = 11.sp,
+                                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
