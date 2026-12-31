@@ -246,6 +246,41 @@
 
         </LinearLayout>
 
+        <!-- Botón discreto de denunciar para reseñas ajenas -->
+        <LinearLayout
+            android:id="@+id/report_button"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="6dp"
+            android:background="@drawable/bg_chip_rating"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:visibility="gone"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toTopOf="@+id/rating_buttons_layout"
+            app:layout_constraintBottom_toBottomOf="@+id/rating_buttons_layout">
+
+            <ImageView
+                android:id="@+id/report_icon"
+                android:layout_width="13dp"
+                android:layout_height="13dp"
+                android:src="@drawable/ic_flag"
+                android:contentDescription="@string/report_review_action"
+                app:tint="@color/gray_medium" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:text="@string/report_review_action"
+                android:textColor="@color/gray_medium"
+                android:textSize="11sp" />
+
+        </LinearLayout>
+
     </androidx.constraintlayout.widget.ConstraintLayout>
 
 </com.google.android.material.card.MaterialCardView>

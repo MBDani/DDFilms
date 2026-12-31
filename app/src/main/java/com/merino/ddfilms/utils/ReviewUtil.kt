@@ -596,6 +596,16 @@ class ReviewUtil(private val context: Context) :
         }
     }
 
+    private var reportClickedListener: ((Review) -> Unit)? = null
+
+    fun setOnReportClickedListener(listener: ((Review) -> Unit)?) {
+        this.reportClickedListener = listener
+    }
+
+    override fun onReportClicked(review: Review) {
+        reportClickedListener?.invoke(review)
+    }
+
     private fun setUpLikeAndDislikeReviews(reviews: List<Review>) {
         val uid = userId ?: try {
             firebaseManager.getCurrentUserUID()

@@ -272,4 +272,17 @@
     <string name="notification_channel_desc">Notifications for shared lists and reviews</string>
     <string name="notification_default_movie">a movie</string>
     <string name="notification_default_user">A user</string>
+
+    <!-- Report Review (UGC) -->
+    <string name="report_review_action">Report</string>
+    <string name="report_review_title">Report review</string>
+    <string name="report_review_subtitle">Help us keep a respectful community. A reason is optional.</string>
+    <string name="report_reason_spam">Spam or advertising</string>
+    <string name="report_reason_spoilers">Unmarked spoilers</string>
+    <string name="report_reason_offensive">Offensive or inappropriate content</string>
+    <string name="report_reason_other">Other reason</string>
+    <string name="report_details_hint">Additional details (optional)</string>
+    <string name="report_review_submit">Submit report</string>
+    <string name="report_review_success">Report submitted. Thank you for your help.</string>
+    <string name="report_review_error">Could not submit report. Please try again.</string>
 </resources>

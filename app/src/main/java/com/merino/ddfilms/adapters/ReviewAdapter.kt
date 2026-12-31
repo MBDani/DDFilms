@@ -24,6 +24,7 @@ class ReviewAdapter(
         fun onLikeClicked(review: Review, position: Int)
         fun onDislikeClicked(review: Review, position: Int)
         fun onReviewClicked(review: Review, sharedElement: View) {}
+        fun onReportClicked(review: Review) {}
     }
 
     private var showMovieInfo = false
@@ -88,6 +89,7 @@ class ReviewAdapter(
         private val dislikeIcon: ImageView = itemView.findViewById(R.id.dislike_icon)
         private val likeCount: TextView = itemView.findViewById(R.id.like_count)
         private val dislikeCount: TextView = itemView.findViewById(R.id.dislike_count)
+        private val reportButton: LinearLayout = itemView.findViewById(R.id.report_button)
 
         // Movie Info
         private val movieInfoLayout: View = itemView.findViewById(R.id.movie_info_layout)
@@ -141,6 +143,16 @@ class ReviewAdapter(
             }
 
             setupLikeDislikeButtons(review, position)
+
+            val currentUserId = FirebaseAuth.getInstance().currentUser?.uid
+            val isOtherUserReview = currentUserId != null &&
+                !review.userId.isNullOrBlank() &&
+                review.userId != currentUserId &&
+                !review.id.isNullOrBlank()
+            reportButton.visibility = if (isOtherUserReview) View.VISIBLE else View.GONE
+            reportButton.setOnClickListener {
+                listener?.onReportClicked(review)
+            }
         }
 
         private fun setupStars(rating: Float) {

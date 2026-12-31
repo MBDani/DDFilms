@@ -36,21 +36,28 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.Fragment
 import coil.compose.AsyncImage
+import com.google.firebase.auth.FirebaseAuth
 import com.merino.ddfilms.R
 import com.merino.ddfilms.api.FirebaseManager
 import com.merino.ddfilms.model.Movie
 import com.merino.ddfilms.model.Review
 import com.merino.ddfilms.ui.MovieDetailActivity
 import com.merino.ddfilms.ui.components.CinematicRatingBar
+import com.merino.ddfilms.ui.components.ReportReviewBottomSheet
 import com.merino.ddfilms.ui.theme.CinematicTheme
 import com.merino.ddfilms.utils.ReviewUtil
+import com.merino.ddfilms.utils.Utils.showMessage
 
 class ReviewsFragment : Fragment() {
 
     private lateinit var reviewUtil: ReviewUtil
+    private val firebaseManager = FirebaseManager.getInstance()
     private val reviewsState = mutableStateOf<List<Review>>(emptyList())
     private val currentFilterState = mutableStateOf("recientes")
     private val dateFormatter = DateFormatter()
+    private val reviewToReportState = mutableStateOf<Review?>(null)
+    private val isSubmittingReportState = mutableStateOf(false)
+    private val reportErrorState = mutableStateOf<String?>(null)
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -63,10 +70,12 @@ class ReviewsFragment : Fragment() {
         return ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
+                val currentUserId = FirebaseAuth.getInstance().currentUser?.uid
                 CinematicTheme {
                     ReviewsScreen(
                         reviews = reviewsState.value,
                         currentFilter = currentFilterState.value,
+                        currentUserId = currentUserId,
                         onFilterChange = { filter ->
                             currentFilterState.value = filter
                             applyFilter(filter)
@@ -82,6 +91,10 @@ class ReviewsFragment : Fragment() {
                             if (index != -1) {
                                 reviewUtil.onDislikeClicked(review, index)
                             }
+                        },
+                        onReportClick = { review ->
+                            reportErrorState.value = null
+                            reviewToReportState.value = review
                         },
                         onReviewClick = { review, view ->
                             val intent = Intent(requireContext(), MovieDetailActivity::class.java).apply {
@@ -116,6 +129,23 @@ class ReviewsFragment : Fragment() {
                             }
                         }
                     )
+
+                    val reviewToReport = reviewToReportState.value
+                    if (reviewToReport != null) {
+                        ReportReviewBottomSheet(
+                            isSubmitting = isSubmittingReportState.value,
+                            errorMessage = reportErrorState.value,
+                            onDismiss = {
+                                if (!isSubmittingReportState.value) {
+                                    reviewToReportState.value = null
+                                    reportErrorState.value = null
+                                }
+                            },
+                            onSubmit = { reason ->
+                                submitReviewReport(reviewToReport, reason)
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -160,6 +190,27 @@ class ReviewsFragment : Fragment() {
         })
     }
 
+    private fun submitReviewReport(review: Review, reason: String?) {
+        val reviewId = review.id
+        val authorUid = review.userId
+        if (reviewId.isNullOrBlank() || authorUid.isNullOrBlank()) {
+            reportErrorState.value = getString(R.string.report_review_error)
+            return
+        }
+        isSubmittingReportState.value = true
+        reportErrorState.value = null
+        firebaseManager.reportReview(reviewId, authorUid, reason) { _, error ->
+            isSubmittingReportState.value = false
+            if (error != null) {
+                reportErrorState.value = getString(R.string.report_review_error)
+            } else {
+                reviewToReportState.value = null
+                reportErrorState.value = null
+                showMessage(context, getString(R.string.report_review_success))
+            }
+        }
+    }
+
     private fun applyFilter(filter: String) {
         when (filter) {
             "recientes" -> reviewUtil.sortReviews(dateFormatter.reviewDateDescComparator())
@@ -177,9 +228,11 @@ class ReviewsFragment : Fragment() {
 fun ReviewsScreen(
     reviews: List<Review>,
     currentFilter: String,
+    currentUserId: String? = null,
     onFilterChange: (String) -> Unit,
     onLikeClick: (Review) -> Unit,
     onDislikeClick: (Review) -> Unit,
+    onReportClick: (Review) -> Unit = {},
     onReviewClick: (Review, View?) -> Unit,
     onBackClick: () -> Unit
 ) {
@@ -258,8 +311,10 @@ fun ReviewsScreen(
                 ) { index, review ->
                     ReviewsItemCard(
                         review = review,
+                        currentUserId = currentUserId,
                         onLikeClick = onLikeClick,
                         onDislikeClick = onDislikeClick,
+                        onReportClick = onReportClick,
                         onCardClick = { view -> onReviewClick(review, view) }
                     )
                 }
@@ -284,8 +339,10 @@ private fun getFilterIndex(filter: String): Int {
 @Composable
 fun ReviewsItemCard(
     review: Review,
+    currentUserId: String? = null,
     onLikeClick: (Review) -> Unit,
     onDislikeClick: (Review) -> Unit,
+    onReportClick: (Review) -> Unit = {},
     onCardClick: (View?) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -409,8 +466,11 @@ fun ReviewsItemCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Likes/Dislikes Row
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            // Likes/Dislikes & Report Row
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 val liked = review.isLikedByCurrentUser
                 val disliked = review.isDislikedByCurrentUser
 
@@ -435,6 +495,8 @@ fun ReviewsItemCard(
                     )
                 }
 
+                Spacer(modifier = Modifier.width(16.dp))
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.clickable { onDislikeClick(review) }
@@ -451,6 +513,30 @@ fun ReviewsItemCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = if (disliked) dislikeActiveColor else Color.Gray
                     )
+                }
+
+                if (currentUserId != null && !review.userId.isNullOrBlank() && review.userId != currentUserId && !review.id.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.weight(1f))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onReportClick(review) }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_flag),
+                            contentDescription = stringResource(R.string.report_review_action),
+                            tint = Color.Gray,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.report_review_action),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.Gray
+                        )
+                    }
                 }
             }
         }

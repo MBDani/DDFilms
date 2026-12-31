@@ -58,6 +58,7 @@ import com.merino.ddfilms.model.Review
 import com.merino.ddfilms.model.TargetPlatform
 import com.merino.ddfilms.model.WatchProvidersResponse
 import com.merino.ddfilms.ui.components.CinematicRatingBar
+import com.merino.ddfilms.ui.components.ReportReviewBottomSheet
 import com.merino.ddfilms.ui.fragment.MovieListDialogFragment
 import com.merino.ddfilms.ui.fragment.WriteReviewDialogFragment
 import com.merino.ddfilms.ui.theme.CinematicTheme
@@ -99,6 +100,9 @@ class MovieDetailActivity : AppCompatActivity() {
     private val reviewsListState = mutableStateOf<List<Review>>(emptyList())
     private val isLoadingState = mutableStateOf(true)
     private val isProcessingActionState = mutableStateOf(false)
+    private val reviewToReportState = mutableStateOf<Review?>(null)
+    private val isSubmittingReportState = mutableStateOf(false)
+    private val reportErrorState = mutableStateOf<String?>(null)
     private val platformsState = mutableStateOf<List<PlatformAvailability>>(
         TargetPlatform.entries.map { platform ->
             PlatformAvailability(
@@ -486,10 +490,31 @@ class MovieDetailActivity : AppCompatActivity() {
                         onDeleteClick = { review ->
                             reviewUtil.onReviewDeleted(review)
                         },
+                        onReportClick = { review ->
+                            reportErrorState.value = null
+                            reviewToReportState.value = review
+                        },
                         onReviewClick = { review ->
                             reviewUtil.onReviewClicked(review, window.decorView)
                         }
                     )
+
+                    val reviewToReport = reviewToReportState.value
+                    if (reviewToReport != null) {
+                        ReportReviewBottomSheet(
+                            isSubmitting = isSubmittingReportState.value,
+                            errorMessage = reportErrorState.value,
+                            onDismiss = {
+                                if (!isSubmittingReportState.value) {
+                                    reviewToReportState.value = null
+                                    reportErrorState.value = null
+                                }
+                            },
+                            onSubmit = { reason ->
+                                submitReviewReport(reviewToReport, reason)
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -796,6 +821,27 @@ class MovieDetailActivity : AppCompatActivity() {
             }
         }
     }
+
+    private fun submitReviewReport(review: Review, reason: String?) {
+        val reviewId = review.id
+        val authorUid = review.userId
+        if (reviewId.isNullOrBlank() || authorUid.isNullOrBlank()) {
+            reportErrorState.value = getString(R.string.report_review_error)
+            return
+        }
+        isSubmittingReportState.value = true
+        reportErrorState.value = null
+        firebaseManager.reportReview(reviewId, authorUid, reason) { _, error ->
+            isSubmittingReportState.value = false
+            if (error != null) {
+                reportErrorState.value = getString(R.string.report_review_error)
+            } else {
+                reviewToReportState.value = null
+                reportErrorState.value = null
+                showMessage(applicationContext, getString(R.string.report_review_success))
+            }
+        }
+    }
 }
 
 @Composable
@@ -887,6 +933,7 @@ fun MovieDetailBody(
     onLikeClick: (Review) -> Unit,
     onDislikeClick: (Review) -> Unit,
     onDeleteClick: (Review) -> Unit,
+    onReportClick: (Review) -> Unit = {},
     onReviewClick: (Review) -> Unit
 ) {
     Column(
@@ -1241,6 +1288,7 @@ fun MovieDetailBody(
                             onLikeClick = onLikeClick,
                             onDislikeClick = onDislikeClick,
                             onDeleteClick = onDeleteClick,
+                            onReportClick = onReportClick,
                             onReviewClick = onReviewClick
                         )
                     }
@@ -1259,6 +1307,7 @@ fun ReviewItemCard(
     onLikeClick: (Review) -> Unit,
     onDislikeClick: (Review) -> Unit,
     onDeleteClick: (Review) -> Unit,
+    onReportClick: (Review) -> Unit = {},
     onReviewClick: (Review) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1386,6 +1435,27 @@ fun ReviewItemCard(
                             contentDescription = stringResource(R.string.delete),
                             tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
                             modifier = Modifier.size(16.dp)
+                        )
+                    }
+                } else if (currentUserId != null && !review.userId.isNullOrBlank() && !review.id.isNullOrBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onReportClick(review) }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_flag),
+                            contentDescription = stringResource(R.string.report_review_action),
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.report_review_action),
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
                         )
                     }
                 }

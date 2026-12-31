@@ -17,6 +17,7 @@ import com.merino.ddfilms.R
 import com.merino.ddfilms.model.Movie
 import com.merino.ddfilms.model.MovieLists
 import com.merino.ddfilms.model.Review
+import com.merino.ddfilms.model.ReviewReport
 import com.merino.ddfilms.ui.auth.LoginActivity
 import com.merino.ddfilms.utils.StringUtils.MOVIE_LIST
 import com.merino.ddfilms.utils.StringUtils.WATCH_LIST
@@ -537,6 +538,35 @@ class FirebaseManager {
         firebaseFirestore.collection("reviews").document(reviewId).delete()
             .addOnSuccessListener { callback.onComplete(true, null) }
             .addOnFailureListener { e -> callback.onComplete(null, Exception("Error al borrar la reseña", e)) }
+    }
+
+    fun reportReview(
+        reviewId: String,
+        authorUid: String,
+        reason: String?,
+        callback: TaskCompletionCallback<Boolean>
+    ) {
+        val reporterUid = firebaseAuth.currentUser?.uid
+        if (reporterUid.isNullOrBlank()) {
+            callback.onComplete(null, Exception("Usuario no autenticado"))
+            return
+        }
+        val payload = try {
+            ReviewReport.buildReportPayload(
+                reporterUid = reporterUid,
+                reviewId = reviewId,
+                authorUid = authorUid,
+                reason = reason,
+                timestamp = FieldValue.serverTimestamp()
+            )
+        } catch (e: IllegalArgumentException) {
+            callback.onComplete(null, e)
+            return
+        }
+
+        firebaseFirestore.collection(ReviewReport.COLLECTION_REPORTS).add(payload)
+            .addOnSuccessListener { callback.onComplete(true, null) }
+            .addOnFailureListener { e -> callback.onComplete(null, e) }
     }
 
     fun getReviews(movieId: Int, callback: TaskCompletionCallback<List<Review>>) {
