@@ -35,6 +35,7 @@ import com.merino.ddfilms.model.Movie
 import com.merino.ddfilms.model.MovieDetails
 import com.merino.ddfilms.ui.components.MoviePosterCard
 import com.merino.ddfilms.ui.theme.CinematicTheme
+import com.merino.ddfilms.utils.AnalyticsHelper
 import com.merino.ddfilms.utils.StringUtils.MOVIE_LIST
 import com.merino.ddfilms.utils.Utils.showMessage
 import retrofit2.Call
@@ -339,6 +340,7 @@ class MovieListActivity : AppCompatActivity() {
 
     private fun shareList() {
         val id = listID ?: return
+        AnalyticsHelper.logListShared(this)
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, "${getString(R.string.menu_lists)}: ${listNameState.value}")

@@ -10,6 +10,7 @@ import androidx.appcompat.app.AppCompatActivity
 import com.google.firebase.auth.FirebaseAuth
 import com.merino.ddfilms.R
 import com.merino.ddfilms.ui.MainActivity
+import com.merino.ddfilms.utils.AnalyticsHelper
 import com.merino.ddfilms.utils.EdgeToEdgeHelper
 
 class LoginActivity : AppCompatActivity() {
@@ -44,6 +45,7 @@ class LoginActivity : AppCompatActivity() {
         mAuth.signInWithEmailAndPassword(email, password)
             .addOnCompleteListener(this) { task ->
                 if (task.isSuccessful) {
+                    AnalyticsHelper.logLogin(this@LoginActivity)
                     val intent = Intent(this@LoginActivity, MainActivity::class.java)
                     startActivity(intent)
                     finish()

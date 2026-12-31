@@ -62,6 +62,7 @@ import com.merino.ddfilms.ui.fragment.MovieListDialogFragment
 import com.merino.ddfilms.ui.fragment.WriteReviewDialogFragment
 import com.merino.ddfilms.ui.theme.CinematicTheme
 import androidx.compose.ui.platform.LocalContext
+import com.merino.ddfilms.utils.AnalyticsHelper
 import com.merino.ddfilms.utils.LanguageManager
 import com.merino.ddfilms.utils.ReviewUtil
 import com.merino.ddfilms.utils.StringUtils.DIARY_LIST
@@ -761,6 +762,7 @@ class MovieDetailActivity : AppCompatActivity() {
             if (error != null) {
                 showMessage(applicationContext, error.message)
             } else {
+                AnalyticsHelper.logMovieAdded(this, AnalyticsHelper.DESTINATION_WATCHLIST)
                 showMessage(applicationContext, result)
             }
         }
@@ -774,6 +776,7 @@ class MovieDetailActivity : AppCompatActivity() {
                 isProcessingActionState.value = false
                 showMessage(applicationContext, error.message)
             } else {
+                AnalyticsHelper.logMovieAdded(this, AnalyticsHelper.DESTINATION_DIARY)
                 showMessage(applicationContext, result)
                 deleteMovieFromWatchList()
             }

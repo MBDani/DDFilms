@@ -55,6 +55,7 @@ import com.merino.ddfilms.ui.MovieDetailActivity
 import com.merino.ddfilms.ui.components.MoviePosterCard
 import com.merino.ddfilms.ui.theme.CinematicTheme
 import androidx.compose.ui.platform.LocalContext
+import com.merino.ddfilms.utils.AnalyticsHelper
 import com.merino.ddfilms.utils.LanguageManager
 import com.merino.ddfilms.utils.Utils.showMessage
 import retrofit2.Call
@@ -285,6 +286,7 @@ class SearchFragment : Fragment() {
                             if (rating != null) {
                                 results = results.filter { it.voteAverage >= rating }
                             }
+                            AnalyticsHelper.logSearchPerformed(context, query.length, results.size)
                             moviesListState.value = results
                         } else {
                             showMessage(context, getString(R.string.error_searching))
@@ -390,6 +392,7 @@ class SearchFragment : Fragment() {
             if (error != null) {
                 showMessage(context, error.message)
             } else if (result != null) {
+                AnalyticsHelper.logMovieAddedForCollection(context, col)
                 showMessage(context, getString(R.string.added_to_list_message, name))
                 val currentList = moviesIdListState.value.toMutableList()
                 currentList.add(movie.id)

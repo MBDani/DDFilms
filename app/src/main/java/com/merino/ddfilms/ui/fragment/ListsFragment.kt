@@ -39,6 +39,7 @@ import com.merino.ddfilms.model.MovieLists
 import com.merino.ddfilms.ui.MovieListActivity
 import com.merino.ddfilms.ui.viewModel.MovieListViewModel
 import com.merino.ddfilms.ui.theme.CinematicTheme
+import com.merino.ddfilms.utils.AnalyticsHelper
 import com.merino.ddfilms.utils.Utils.showMessage
 
 class ListsFragment : Fragment() {
@@ -144,6 +145,7 @@ class ListsFragment : Fragment() {
             if (error != null) {
                 showMessage(context, error.message)
             } else if (result != null) {
+                AnalyticsHelper.logListCreated(context)
                 showMessage(context, result)
                 resetPaginationAndLoad()
             }

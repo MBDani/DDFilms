@@ -14,6 +14,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.merino.ddfilms.R
 import com.merino.ddfilms.model.User
 import com.merino.ddfilms.ui.MainActivity
+import com.merino.ddfilms.utils.AnalyticsHelper
 import com.merino.ddfilms.utils.EdgeToEdgeHelper
 
 class RegisterActivity : AppCompatActivity() {
@@ -98,6 +99,7 @@ class RegisterActivity : AppCompatActivity() {
         try {
             firebaseFirestore.collection("users").document(firebaseUser.uid).set(userModel)
                 .addOnSuccessListener {
+                    AnalyticsHelper.logSignUp(this)
                     Toast.makeText(this, R.string.data_stored_cloud, Toast.LENGTH_SHORT).show()
                     navigateToMainActivity()
                 }

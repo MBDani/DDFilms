@@ -17,6 +17,7 @@ import com.merino.ddfilms.api.FirebaseManager
 import com.merino.ddfilms.model.Movie
 import com.merino.ddfilms.model.Review
 import com.merino.ddfilms.ui.fragment.WriteReviewDialogFragment
+import com.merino.ddfilms.utils.AnalyticsHelper
 import com.merino.ddfilms.utils.Utils.showMessage
 import java.util.ArrayList
 import java.util.Date
@@ -232,8 +233,9 @@ class ReviewUtil(private val context: Context) :
                 if (error != null) {
                     showMessage(context, error.message)
                 } else {
+                    AnalyticsHelper.logReviewCreated(context, reviewResponse!!.rating)
                     runOnMain {
-                        addReviewToRecycler(reviewResponse!!)
+                        addReviewToRecycler(reviewResponse)
                         if (appBarLayout != null && nestedScrollView != null && recyclerView != null) {
                             scrollToNewReview()
                         }

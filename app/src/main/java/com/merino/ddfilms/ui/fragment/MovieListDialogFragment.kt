@@ -78,6 +78,7 @@ import com.merino.ddfilms.model.Movie
 import com.merino.ddfilms.model.MovieLists
 import com.merino.ddfilms.ui.theme.CinematicTheme
 import com.merino.ddfilms.ui.viewModel.MovieListViewModel
+import com.merino.ddfilms.utils.AnalyticsHelper
 import com.merino.ddfilms.utils.LanguageManager
 import com.merino.ddfilms.utils.StringUtils.MOVIE_LIST
 import com.merino.ddfilms.utils.Utils.showMessage
@@ -214,6 +215,7 @@ class MovieListDialogFragment() : BottomSheetDialogFragment() {
                 isLoadingState.value = false
                 showMessage(context, error.message)
             } else if (result != null) {
+                AnalyticsHelper.logListCreated(context)
                 showMessage(context, result)
                 loadMovieLists()
             } else {
