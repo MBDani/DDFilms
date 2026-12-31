@@ -612,48 +612,178 @@ class ScreenshotsTest {
     }
 
     /**
-     * En modo añadir cada póster lleva un botón circular de 28dp arriba a
-     * la izquierda: rojo con + si no está en la lista, verde con ✓ si ya
-     * está (pulsarlo la quitaría). Se distingue por color de píxel.
+     * En modo añadir cada póster lleva un IconButton circular de 28dp
+     * arriba a la izquierda (SearchFragment.MovieGridItem): fondo
+     * hardcodeado 0xFFBA1A1A con + si no está en la lista y 0xFF2E7D32
+     * con ✓ si ya está (pulsarlo la quitaría), igual en tema claro y
+     * oscuro, y sin contentDescription (semántica sin etiqueta).
+     *
+     * Run #17 (oscuro): 6 pulsaciones por coordenadas y 0 películas.
+     * Causa: los candidatos por By.clickable se filtraban a 45..125px,
+     * pero Material3 impone mínimo táctil de 48dp (~126px en Pixel 6),
+     * así que no había candidatos y el fallback por coordenadas solo
+     * comprobaba «píxel rojizo» 28px por encima del punto, con falsos
+     * positivos en los pósters, y contaba la pulsación sin verificar.
+     *
+     * Ahora se escanea la captura buscando blobs del color exacto del
+     * botón y solo se cuenta una película cuando el blob rojo pasa a
+     * verde (o desaparece) tras pulsar; si sigue rojo se reintenta con
+     * offsets, nunca sobre un botón ya verde.
      */
+    private data class AddButton(val center: Point, val added: Boolean)
+
     private fun addMovies(count: Int) {
         var added = 0
         var rounds = 0
         while (added < count && rounds < 6) {
             rounds++
-            val buttons = addButtonCandidates()
-            log("añadir: ronda $rounds, ${buttons.size} candidatos, añadidas $added/$count")
+            val buttons = scanAddButtons()
+            val reds = buttons.filter { !it.added }
+            log(
+                "añadir: ronda $rounds, ${buttons.size} botones " +
+                    "(${reds.size} rojos, ${buttons.size - reds.size} verdes), " +
+                    "añadidas verificadas $added/$count"
+            )
             var progressed = false
-            for (bounds in buttons) {
+            for (button in reds) {
                 if (added >= count) break
-                if (isGreenButton(bounds)) {
-                    log("añadir: botón ya verde en $bounds, se salta")
-                    continue
+                if (clickAddButtonVerified(button.center)) {
+                    added++
+                    progressed = true
+                    log("añadir: verificada en ${button.center} ($added/$count)")
+                } else {
+                    log("añadir: sin verificar en ${button.center}, no se cuenta")
                 }
-                device.click(bounds.centerX(), bounds.centerY())
-                added++
-                progressed = true
-                log("añadir: pulsado $bounds ($added/$count)")
-                sleep(2_400) // guardado Firestore + toast + cambio a verde
             }
             if (added >= count) break
-            if (!progressed) {
-                val byCoords = addByCoordinates(count - added)
-                added += byCoords
-                if (byCoords == 0) break
+            if (!progressed && reds.isEmpty()) {
+                for (bounds in addButtonCandidates()) {
+                    if (added >= count) break
+                    val center = Point(bounds.centerX(), bounds.centerY())
+                    if (clickAddButtonVerified(center)) {
+                        added++
+                        progressed = true
+                        log("añadir: verificada por candidato $bounds ($added/$count)")
+                    }
+                }
                 if (added >= count) break
             }
+            if (!progressed && rounds >= 3) break
             device.swipe(
                 device.displayWidth / 2, (device.displayHeight * 0.78).toInt(),
                 device.displayWidth / 2, (device.displayHeight * 0.38).toInt(), 25
             )
             sleep(2_800)
         }
-        log("añadir: total pulsadas $added de $count")
+        log("añadir: total verificadas $added de $count")
+        diag("anadir-final")
         assertTrue(
             "Solo se pudieron añadir $added de $count películas",
             added >= minOf(count, 3)
         )
+    }
+
+    /**
+     * Pulsa el botón y verifica el cambio rojo -> verde. Reintenta con
+     * offsets solo mientras el blob siga rojo en el mismo sitio; si el
+     * rojo desapareció se da por añadida y no se vuelve a pulsar (un
+     * segundo toque sobre el verde la quitaría de la lista).
+     */
+    private fun clickAddButtonVerified(center: Point): Boolean {
+        val offsets = listOf(0 to 0, 0 to -18, 0 to 18, -18 to 0, 18 to 0)
+        for ((dx, dy) in offsets) {
+            val before = scanAddButtons().firstOrNull {
+                kotlin.math.abs(it.center.x - center.x) < 70 &&
+                    kotlin.math.abs(it.center.y - center.y) < 70
+            }
+            if (before?.added == true) return true
+            if (before == null && (dx != 0 || dy != 0)) return true
+            device.click(center.x + dx, center.y + dy)
+            log("añadir: pulso (${center.x + dx},${center.y + dy}) offset=($dx,$dy)")
+            val deadline = System.currentTimeMillis() + 7_000
+            while (System.currentTimeMillis() < deadline) {
+                sleep(1_200)
+                dismissDialogs()
+                val now = scanAddButtons().firstOrNull {
+                    kotlin.math.abs(it.center.x - center.x) < 70 &&
+                        kotlin.math.abs(it.center.y - center.y) < 70
+                }
+                if (now?.added == true) return true
+                if (now == null) return true
+            }
+            log("añadir: sigue rojo tras offset=($dx,$dy)")
+        }
+        return false
+    }
+
+    /**
+     * Escanea la pantalla en busca de blobs del color exacto del botón
+     * + (rojo BA1A1A / verde 2E7D32, hardcodeados en ambos temas).
+     * Agrupa píxeles muestreados cada 4px por proximidad y exige tamaño
+     * de botón (~28dp) para descartar pósters con tonos parecidos.
+     */
+    private fun scanAddButtons(): List<AddButton> {
+        val tmp = File(outDir, "diag-color.png")
+        outDir.mkdirs()
+        if (!device.takeScreenshot(tmp)) return emptyList()
+        val bmp = BitmapFactory.decodeFile(tmp.absolutePath) ?: return emptyList()
+        data class Cluster(
+            val added: Boolean,
+            var minX: Int, var maxX: Int, var minY: Int, var maxY: Int,
+            var points: Int
+        )
+        val clusters = mutableListOf<Cluster>()
+        var y = (bmp.height * 0.15).toInt()
+        while (y < (bmp.height * 0.95).toInt()) {
+            var x = 0
+            while (x < bmp.width) {
+                val p = bmp.getPixel(x, y)
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                val isRed = kotlin.math.abs(r - 0xBA) <= 30 &&
+                    kotlin.math.abs(g - 0x1A) <= 30 &&
+                    kotlin.math.abs(b - 0x1A) <= 30
+                val isGreen = kotlin.math.abs(r - 0x2E) <= 32 &&
+                    kotlin.math.abs(g - 0x7D) <= 32 &&
+                    kotlin.math.abs(b - 0x32) <= 32
+                if (isRed || isGreen) {
+                    val added = isGreen
+                    val cluster = clusters.firstOrNull {
+                        it.added == added &&
+                            x in (it.minX - 60)..(it.maxX + 60) &&
+                            y in (it.minY - 60)..(it.maxY + 60)
+                    }
+                    if (cluster == null) {
+                        clusters += Cluster(added, x, x, y, y, 1)
+                    } else {
+                        cluster.minX = minOf(cluster.minX, x)
+                        cluster.maxX = maxOf(cluster.maxX, x)
+                        cluster.minY = minOf(cluster.minY, y)
+                        cluster.maxY = maxOf(cluster.maxY, y)
+                        cluster.points++
+                    }
+                }
+                x += 4
+            }
+            y += 4
+        }
+        bmp.recycle()
+        return clusters
+            .filter {
+                it.points >= 60 &&
+                    (it.maxX - it.minX) in 35..120 &&
+                    (it.maxY - it.minY) in 35..120
+            }
+            .map {
+                AddButton(
+                    Point((it.minX + it.maxX) / 2, (it.minY + it.maxY) / 2),
+                    it.added
+                )
+            }
+            .sortedWith(compareBy({ it.center.y }, { it.center.x }))
+            .distinctBy { Point(it.center.x / 80, it.center.y / 80) }
+            .also { log("añadir: escaneo -> $it") }
     }
 
     private fun addButtonCandidates(): List<Rect> {
@@ -662,7 +792,7 @@ class ScreenshotsTest {
         return device.findObjects(By.clickable(true))
             .map { it.visibleBounds }
             .filter { b ->
-                b.width() in 45..125 && b.height() in 45..125 &&
+                b.width() in 45..145 && b.height() in 45..145 &&
                     b.centerY() in (device.displayHeight * 0.20).toInt()..(device.displayHeight * 0.92).toInt() &&
                     expectedX.any {
                         kotlin.math.abs(it - b.centerX()) < device.displayWidth * 0.07
@@ -670,68 +800,6 @@ class ScreenshotsTest {
             }
             .sortedWith(compareBy({ it.top }, { it.left }))
             .distinctBy { Point(it.centerX() / 40, it.centerY() / 40) }
-    }
-
-    /** Color del botón en una captura temporal (borde superior, sin icono). */
-    private fun buttonPixel(bounds: Rect): Int? {
-        val tmp = File(outDir, "diag-color.png")
-        outDir.mkdirs()
-        if (!device.takeScreenshot(tmp)) return null
-        val bmp = BitmapFactory.decodeFile(tmp.absolutePath) ?: return null
-        val x = bounds.centerX().coerceIn(0, bmp.width - 1)
-        val y = (bounds.top + 8).coerceIn(0, bmp.height - 1)
-        val pixel = bmp.getPixel(x, y)
-        bmp.recycle()
-        return pixel
-    }
-
-    private fun isGreenButton(bounds: Rect): Boolean {
-        val p = buttonPixel(bounds) ?: return false
-        val r = (p shr 16) and 0xFF
-        val g = (p shr 8) and 0xFF
-        val b = p and 0xFF
-        return g > r + 25 && g > b + 25
-    }
-
-    private fun isRedAt(x: Int, y: Int): Boolean {
-        val tmp = File(outDir, "diag-color.png")
-        outDir.mkdirs()
-        if (!device.takeScreenshot(tmp)) return false
-        val bmp = BitmapFactory.decodeFile(tmp.absolutePath) ?: return false
-        val p = bmp.getPixel(
-            x.coerceIn(0, bmp.width - 1),
-            (y - 28).coerceIn(0, bmp.height - 1)
-        )
-        bmp.recycle()
-        val r = (p shr 16) and 0xFF
-        val g = (p shr 8) and 0xFF
-        val b = p and 0xFF
-        return r > g + 35 && r > b + 35
-    }
-
-    /**
-     * Grid de 3 columnas: botones + en x≈8/40/72 % y filas cada ~22 %
-     * del alto desde ~25 %. Solo se pulsa donde el píxel es rojo.
-     */
-    private fun addByCoordinates(count: Int): Int {
-        var added = 0
-        val xs = listOf(0.083, 0.399, 0.717)
-        val ys = listOf(0.255, 0.479, 0.703)
-        for (yFrac in ys) {
-            for (xFrac in xs) {
-                if (added >= count) return added
-                val x = (device.displayWidth * xFrac).toInt()
-                val y = (device.displayHeight * yFrac).toInt()
-                if (isRedAt(x, y)) {
-                    log("añadir por coordenadas: ($x,$y) rojo, pulso")
-                    device.click(x, y)
-                    added++
-                    sleep(2_400)
-                }
-            }
-        }
-        log("añadir por coordenadas: $added")
-        return added
     }
 
     private fun currentMovieCount(): Int {
