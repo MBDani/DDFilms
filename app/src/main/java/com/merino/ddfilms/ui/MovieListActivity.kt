@@ -485,7 +485,6 @@ fun MovieListScreen(
 ) {
     val sections = remember(movies) { MovieDateUtils.groupMoviesByDateDesc(movies) }
     val existingDates = remember(movies) { MovieDateUtils.extractExistingDatesDesc(movies) }
-    val subtleBorder = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -528,14 +527,8 @@ fun MovieListScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        val subtitle = when {
-                            movies.isEmpty() -> stringResource(R.string.no_movies_yet)
-                            sections.size > 1 -> stringResource(R.string.sections_count_subtitle, movies.size, sections.size)
-                            movies.size == 1 -> stringResource(R.string.movies_count_singular)
-                            else -> stringResource(R.string.movies_count_plural, movies.size)
-                        }
                         Text(
-                            text = subtitle,
+                            text = if (movies.isNotEmpty()) stringResource(R.string.movies_count_plural, movies.size) else stringResource(R.string.no_movies_yet),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
                         )
@@ -606,99 +599,39 @@ fun MovieListScreen(
                     }
                 } else {
                     LazyColumn(
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 108.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 100.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         sections.forEach { section ->
                             val dateKey = section.dateKey
-                            item(key = "header_${dateKey ?: "no_date"}") {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 8.dp, bottom = 2.dp)
-                                ) {
-                                    // Tappable Stitch Date Pill
+                            if (dateKey != null) {
+                                item(key = "header_$dateKey") {
                                     Surface(
                                         onClick = {
-                                            if (dateKey != null) {
-                                                onOpenDateEditMode(
-                                                    DateEditMode.DateGroup(
-                                                        groupDate = dateKey,
-                                                        count = section.movies.size
-                                                    )
+                                            onOpenDateEditMode(
+                                                DateEditMode.DateGroup(
+                                                    groupDate = dateKey,
+                                                    count = section.movies.size
                                                 )
-                                            }
+                                            )
                                         },
-                                        enabled = dateKey != null,
-                                        shape = RoundedCornerShape(50),
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                                        ),
+                                        modifier = Modifier.padding(vertical = 10.dp)
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                         ) {
-                                            Icon(
-                                                painter = painterResource(id = R.drawable.ic_calendar_today),
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            val headerText = when {
-                                                dateKey == null -> stringResource(R.string.added_no_date)
-                                                MovieDateUtils.isToday(dateKey) -> stringResource(R.string.added_today_on, dateKey)
-                                                MovieDateUtils.isYesterday(dateKey) -> stringResource(R.string.added_yesterday_on, dateKey)
-                                                else -> stringResource(R.string.added_on, dateKey)
-                                            }
                                             Text(
-                                                text = headerText,
-                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Surface(
-                                                shape = RoundedCornerShape(50),
-                                                color = MaterialTheme.colorScheme.background.copy(alpha = 0.7f)
-                                            ) {
-                                                Text(
-                                                    text = section.movies.size.toString(),
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                            if (dateKey != null) {
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Icon(
-                                                    painter = painterResource(id = R.drawable.ic_edit),
-                                                    contentDescription = stringResource(R.string.edit_group_date_desc),
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    // Add movie directly to this date
-                                    if (dateKey != null) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier
-                                                .size(32.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                                                .border(1.dp, subtleBorder, CircleShape)
-                                                .clickable { onAddMovieClick(dateKey) }
-                                        ) {
-                                            Icon(
-                                                painter = painterResource(id = R.drawable.ic_add),
-                                                contentDescription = stringResource(R.string.add_to_this_date_desc, dateKey),
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(16.dp)
+                                                text = "🗓️ " + stringResource(R.string.added_on, dateKey),
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.onBackground
                                             )
                                         }
                                     }
@@ -969,19 +902,21 @@ fun MovieListItemCard(
     var posterViewRef by remember { mutableStateOf<View?>(null) }
 
     val cardColor = if (isSelected) {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
     } else {
         MaterialTheme.colorScheme.surface
     }
     val cardBorderColor = if (isSelected) {
         MaterialTheme.colorScheme.primary
     } else {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
     }
 
     Card(
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = cardColor),
+        colors = CardDefaults.cardColors(
+            containerColor = cardColor
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .border(
@@ -1006,22 +941,50 @@ fun MovieListItemCard(
                     onCardClick(view)
                 },
                 modifier = Modifier
-                    .width(92.dp)
-                    .height(138.dp)
+                    .width(105.dp)
+                    .height(155.dp)
             )
 
             Spacer(modifier = Modifier.width(14.dp))
 
             // Movie Info Details
             val currentLanguage = LanguageManager.getLanguage(LocalContext.current)
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = movie.getDisplayTitle(currentLanguage),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+            Column(
+                modifier = Modifier.weight(1f)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Text(
+                        text = movie.getDisplayTitle(currentLanguage),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    Spacer(modifier = Modifier.width(4.dp))
+
+                    IconButton(
+                        onClick = onEditDateClick,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .offset(y = (-4).dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_edit_calendar),
+                            contentDescription = stringResource(R.string.edit_movie_date_desc),
+                            tint = if (isSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(4.dp))
 
@@ -1029,41 +992,24 @@ fun MovieListItemCard(
                     if (!movie.releaseDate.isNullOrEmpty()) {
                         val year = if (movie.releaseDate!!.length >= 4) movie.releaseDate!!.substring(0, 4) else movie.releaseDate
                         Text(
-                            text = year ?: "",
+                            text = "($year)",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (movie.voteAverage > 0) {
-                            Text(
-                                text = " • ",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                            )
-                        }
+                        Spacer(modifier = Modifier.width(8.dp))
                     }
 
                     if (movie.voteAverage > 0) {
                         Surface(
-                            color = MaterialTheme.colorScheme.background.copy(alpha = 0.7f),
+                            color = MaterialTheme.colorScheme.primaryContainer,
                             shape = RoundedCornerShape(6.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
+                            Text(
+                                text = "⭐ ${String.format(Locale.getDefault(), "%.1f", movie.voteAverage)}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_star_filled),
-                                    contentDescription = null,
-                                    tint = Color(0xFFF1C111),
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text(
-                                    text = String.format(Locale.getDefault(), "%.1f", movie.voteAverage),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = Color(0xFFF1C111)
-                                )
-                            }
+                            )
                         }
                     }
                 }
@@ -1078,52 +1024,40 @@ fun MovieListItemCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        lineHeight = 16.sp
+                        lineHeight = 18.sp
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                 }
 
-                // Added By Selector Pill Chip
+                // Added By Selector Dropdown / Chip
                 Box {
                     val commonLabel = stringResource(R.string.common_user)
                     val currentAddedBy: String = if (!movie.addedBy.isNullOrEmpty()) movie.addedBy!! else commonLabel
-                    val dotColor = remember(currentAddedBy, usersList) {
-                        val palette = listOf(
-                            Color(0xFFE50914),
-                            Color(0xFF438FFF),
-                            Color(0xFFF1C111),
-                            Color(0xFF4CAF50)
-                        )
-                        val idx = usersList.indexOf(currentAddedBy)
-                        if (idx >= 0) palette[idx % palette.size] else Color(0xFFE50914)
-                    }
-
-                    Surface(
+                    AssistChip(
                         onClick = { expandedUserMenu = true },
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(dotColor)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
+                        label = {
                             Text(
                                 text = stringResource(R.string.added_by_user, currentAddedBy),
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                color = MaterialTheme.colorScheme.primary
                             )
-                        }
-                    }
+                        },
+                        trailingIcon = {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_edit),
+                                contentDescription = null,
+                                modifier = Modifier.size(12.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        colors = AssistChipDefaults.assistChipColors(
+                            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
+                        ),
+                        border = AssistChipDefaults.assistChipBorder(
+                            enabled = true,
+                            borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
+                        )
+                    )
 
                     DropdownMenu(
                         expanded = expandedUserMenu,
@@ -1158,55 +1092,16 @@ fun MovieListItemCard(
                 }
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
-
-            // Right Action Column: Calendar-Edit button (always visible) + Delete in edit mode
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
-                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f),
-                            shape = CircleShape
-                        )
-                        .clickable(onClick = onEditDateClick)
+            if (isEditMode) {
+                IconButton(
+                    onClick = onDeleteClick,
+                    modifier = Modifier.padding(start = 4.dp)
                 ) {
                     Icon(
-                        painter = painterResource(id = R.drawable.ic_edit_calendar),
-                        contentDescription = stringResource(R.string.edit_movie_date_desc),
-                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(18.dp)
+                        painter = painterResource(id = R.drawable.ic_delete),
+                        contentDescription = stringResource(R.string.delete),
+                        tint = Color(0xFFBA1A1A)
                     )
-                }
-
-                if (isEditMode) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFFBA1A1A).copy(alpha = 0.14f))
-                            .border(1.dp, Color(0xFFBA1A1A).copy(alpha = 0.4f), CircleShape)
-                            .clickable(onClick = onDeleteClick)
-                    ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_delete),
-                            contentDescription = stringResource(R.string.delete),
-                            tint = Color(0xFFBA1A1A),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
                 }
             }
         }
