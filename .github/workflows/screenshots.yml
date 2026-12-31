@@ -22,10 +22,14 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: screenshots
+  cancel-in-progress: true
+
 jobs:
   screenshots:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
       - name: Comprobar credenciales de prueba
@@ -55,33 +59,35 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Compilar app y test
+        timeout-minutes: 6
         run: chmod +x ./gradlew && ./gradlew assembleDebug assembleDebugAndroidTest --stacktrace
       - name: Ejecutar capturas en emulador
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
+          api-level: 34
           target: google_apis
           arch: x86_64
           profile: pixel_6
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-save -memory 4096 -cores 2
           disable-animations: true
           script: |
-            adb shell settings put global window_animation_scale 0
-            adb shell settings put global transition_animation_scale 0
-            adb shell settings put global animator_duration_scale 0
-            adb install -r app/build/outputs/apk/debug/app-debug.apk
-            adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            adb shell cmd locale set-app-locales com.merino.ddfilms --locales es-ES || true
-            adb shell pm clear com.merino.ddfilms || true
-            adb shell pm grant com.merino.ddfilms android.permission.POST_NOTIFICATIONS || true
-            adb shell cmd uimode night yes || true
-            adb logcat -c || true
+            timeout 20 adb wait-for-device || true
+            timeout 20 adb shell settings put global window_animation_scale 0
+            timeout 20 adb shell settings put global transition_animation_scale 0
+            timeout 20 adb shell settings put global animator_duration_scale 0
+            timeout 60 adb install -r app/build/outputs/apk/debug/app-debug.apk
+            timeout 60 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            timeout 20 adb shell cmd locale set-app-locales com.merino.ddfilms --locales es-ES || true
+            timeout 20 adb shell pm clear com.merino.ddfilms || true
+            timeout 20 adb shell pm grant com.merino.ddfilms android.permission.POST_NOTIFICATIONS || true
+            timeout 20 adb shell cmd uimode night yes || true
+            timeout 20 adb logcat -c || true
             set +e
-            adb shell am instrument -w -r -e class com.merino.ddfilms.ScreenshotsTest -e email "$TESTER_EMAIL" -e password "$TESTER_PASSWORD" com.merino.ddfilms.test/androidx.test.runner.AndroidJUnitRunner | tee instrument.log
-            adb logcat -d > logcat.txt || true
+            timeout 480 adb shell am instrument -w -r -e class com.merino.ddfilms.ScreenshotsTest -e email "$TESTER_EMAIL" -e password "$TESTER_PASSWORD" com.merino.ddfilms.test/androidx.test.runner.AndroidJUnitRunner | tee instrument.log
+            timeout 20 adb logcat -d > logcat.txt || true
             grep -E "FATAL EXCEPTION|AndroidRuntime|Process crashed|ScreenshotsTest" logcat.txt | head -100 || true
             mkdir -p screenshots
-            adb pull /sdcard/Android/data/com.merino.ddfilms/files/screenshots/. screenshots/ || true
+            timeout 30 adb pull /sdcard/Android/data/com.merino.ddfilms/files/screenshots/. screenshots/ || true
             ls -la screenshots/ || true
             grep -q "OK (1 test)" instrument.log
       - name: Subir artefacto
