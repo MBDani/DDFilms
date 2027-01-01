@@ -10,18 +10,23 @@ Tu diario de cine en Android: descubre películas populares, busca qué ver, gua
 |---|---|---|
 | <img src="https://raw.githubusercontent.com/MBDani/DDFilms/feat/screenshots-ci/screenshots/02-populares.png" width="240" alt="Pantalla de películas populares"> | <img src="https://raw.githubusercontent.com/MBDani/DDFilms/feat/screenshots-ci/screenshots/03-detalle.png" width="240" alt="Detalle de película con sinopsis y reparto"> | <img src="https://raw.githubusercontent.com/MBDani/DDFilms/feat/screenshots-ci/screenshots/04-buscar.png" width="240" alt="Búsqueda de películas con filtros"> |
 
-| Listas | Detalle de lista | Acceso |
+| Listas | Detalle de lista | Actor |
 |---|---|---|
-| <img src="https://raw.githubusercontent.com/MBDani/DDFilms/feat/screenshots-ci/screenshots/05-listas.png" width="240" alt="Listas personalizadas"> | <img src="https://raw.githubusercontent.com/MBDani/DDFilms/feat/screenshots-ci/screenshots/06-lista-detalle.png" width="240" alt="Detalle de una lista con películas"> | <img src="https://raw.githubusercontent.com/MBDani/DDFilms/feat/screenshots-ci/screenshots/01-login.png" width="240" alt="Pantalla de inicio de sesión"> |
+| <img src="https://raw.githubusercontent.com/MBDani/DDFilms/feat/screenshots-ci/screenshots/05-listas.png" width="240" alt="Listas personalizadas"> | <img src="https://raw.githubusercontent.com/MBDani/DDFilms/feat/screenshots-ci/screenshots/06-lista-detalle.png" width="240" alt="Detalle de una lista con películas e icono de calendario"> | <img src="https://raw.githubusercontent.com/MBDani/DDFilms/feat/screenshots-ci/screenshots/09-actor.png" width="240" alt="Ficha de actor con biografía"> |
+
+| Acceso |
+|---|
+| <img src="https://raw.githubusercontent.com/MBDani/DDFilms/feat/screenshots-ci/screenshots/01-login.png" width="240" alt="Pantalla de inicio de sesión"> |
 
 ## Funcionalidades
 
 - **Populares y tendencias:** pantalla principal con la película destacada, tendencias de la semana y favoritas del público.
 - **Búsqueda con filtros:** busca películas por título y filtra por género, año y nota.
 - **Detalle de película:** sinopsis, nota, duración, director, géneros y reparto principal.
+- **Ficha de actor:** desde el reparto del detalle, abre la información del actor con biografía, datos personales y películas conocidas.
 - **Diario:** registra las películas que ya has visto.
 - **Watchlist:** guarda las películas que quieres ver.
-- **Listas personalizadas compartidas:** crea listas, añade películas y compártelas con otras personas mediante enlace.
+- **Listas personalizadas compartidas:** crea listas, añade películas y compártelas con otras personas mediante enlace. Cada película muestra la fecha en que se añadió, editable con el icono de calendario.
 - **Reseñas:** escribe reseñas con nota y valora las de otros usuarios con me gusta / no me gusta.
 - **Perfil:** avatar, contadores de actividad y ajustes de la cuenta.
 - **Modo oscuro:** tema claro, oscuro o según el sistema.
