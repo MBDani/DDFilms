@@ -107,16 +107,8 @@ class ScreenshotsTest {
             screenshot("03-detalle.png")
         }
 
-        step("09-actor") {
-            openActorFromDetail()
-            sleep(6_000) // biografía y filmografía TMDB
-            screenshot("09-actor.png")
-            device.pressBack()
-            sleep(2_500)
-            backToHome()
-        }
-
         step("04-buscar") {
+            backToHome()
             goToSearch()
             waitFor("pantalla de búsqueda", 30_000) { onSearch() }
             waitFor("resultados iniciales o vacío en búsqueda", 45_000) {
@@ -175,6 +167,20 @@ class ScreenshotsTest {
             scrollToTop()
             sleep(3_000) // pósters de la lista
             screenshot("06-lista-detalle.png")
+        }
+
+        // Actor al final: así no hay que volver a Search desde actor
+        // (fallo runs #22/#23). Se reabre detalle desde Populares.
+        step("09-actor") {
+            backToHome()
+            clickBottomNav("popular")
+            waitFor("inicio para actor", 30_000) { onHome() }
+            waitPopularContent()
+            openFeaturedDetail()
+            sleep(7_000)
+            openActorFromDetail()
+            sleep(6_000) // biografía y filmografía TMDB
+            screenshot("09-actor.png")
         }
         log("capturas completadas")
     }
