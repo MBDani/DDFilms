@@ -113,7 +113,9 @@ class ScreenshotsTest {
             waitFor("pantalla de búsqueda", 30_000) { onSearch() }
             waitFor("resultados iniciales o vacío en búsqueda", 45_000) {
                 findTextContainsCI("películas encontradas") != null ||
-                    findTextContainsCI("Sin resultados") != null
+                    findTextContainsCI("movies found") != null ||
+                    findTextContainsCI("Sin resultados") != null ||
+                    findTextContainsCI("No results") != null
             }
             searchDune()
             hideKeyboardIfShown()
@@ -539,12 +541,12 @@ class ScreenshotsTest {
             val deadline = System.currentTimeMillis() + 45_000
             while (System.currentTimeMillis() < deadline) {
                 dismissDialogs()
-                val count = findTextContainsCI("películas encontradas")
+                val count = findTextContainsCI("películas encontradas") ?: findTextContainsCI("movies found")
                 if (count != null && findTextContainsCI("Dune") != null) {
                     log("búsqueda Dune con resultados: ${count.text}")
                     return
                 }
-                if (findTextContainsCI("Sin resultados") != null) break
+                if (findTextContainsCI("Sin resultados") != null || findTextContainsCI("No results") != null) break
                 sleep(900)
             }
             diag("buscar-intento-${attempt + 1}")
@@ -669,9 +671,12 @@ class ScreenshotsTest {
         }
         waitFor("grid de populares en modo añadir", 45_000) {
             findTextContainsCI("películas encontradas") != null ||
-                findTextContainsCI("Sin resultados") != null
+                findTextContainsCI("movies found") != null ||
+                findTextContainsCI("Sin resultados") != null ||
+                findTextContainsCI("No results") != null
         }
-        if (findTextContainsCI("Sin resultados") != null) {
+        if (findTextContainsCI("Sin resultados") != null ||
+            findTextContainsCI("No results") != null) {
             diag("anadir-sin-resultados")
             throw AssertionError("Modo añadir sin películas (discover vacío)")
         }
@@ -951,8 +956,12 @@ class ScreenshotsTest {
 
     private fun onSearch(): Boolean =
         findTextContainsCI("Buscar películas") != null ||
-            device.findObject(By.clazz("android.widget.EditText")) != null &&
-            findTextContainsCI("películas encontradas") != null
+            findTextContainsCI("Search movies") != null ||
+            findTextContainsCI("movies found") != null ||
+            findTextContainsCI("películas encontradas") != null ||
+            (device.findObject(By.clazz("android.widget.EditText")) != null &&
+                (findTextExactCI("All") != null ||
+                    findTextExactCI("Todas") != null))
 
     private fun onLists(): Boolean =
         findTextExactCI("My Movie Lists") != null ||
