@@ -248,18 +248,23 @@ class ScreenshotsTest {
         clickBottomNav("profile")
         waitFor("pantalla de perfil", 20_000) {
             findTextContainsCI("Cerrar sesión") != null ||
+                findTextContainsCI("Log out") != null ||
+                findTextContainsCI("Sign out") != null ||
                 findTextContainsCI("Notificaciones") != null ||
-                findTextContainsCI("Apariencia") != null
+                findTextContainsCI("Notifications") != null ||
+                findTextContainsCI("Apariencia") != null ||
+                findTextContainsCI("Appearance") != null
         }
         if (!scrollFindText("Cerrar sesión", maxSwipes = 4) &&
-            !scrollFindText("Log out", maxSwipes = 2)
+            !scrollFindText("Log out", maxSwipes = 2) &&
+            !scrollFindText("Sign out", maxSwipes = 2)
         ) {
             diag("perfil-sin-cerrar-sesion")
             throw AssertionError("No se encontró «Cerrar sesión» en Perfil")
         }
         clickSmart(
             desc = "botón cerrar sesión",
-            texts = listOf("Cerrar sesión", "Log out"),
+            texts = listOf("Cerrar sesión", "Log out", "Sign out"),
             timeoutMs = 10_000
         )
         clickSmart(
@@ -419,9 +424,12 @@ class ScreenshotsTest {
             val deadline = System.currentTimeMillis() + 20_000
             while (System.currentTimeMillis() < deadline) {
                 dismissDialogs()
-                if (findTextExactCI("Biography") != null ||
-                    findTextExactCI("Known For") != null ||
-                    findTextExactCI("Personal Info") != null
+                if (findTextContainsCI("Biography") != null ||
+                    findTextContainsCI("Biografía") != null ||
+                    findTextContainsCI("Known For") != null ||
+                    findTextContainsCI("Conocido por") != null ||
+                    findTextContainsCI("Personal Info") != null ||
+                    findTextContainsCI("Información personal") != null
                 ) {
                     log("pantalla de actor abierta en intento ${i + 1}")
                     return
@@ -661,8 +669,8 @@ class ScreenshotsTest {
     private fun addMoviesFromList(count: Int) {
         clickSmart(
             desc = "botón añadir películas",
-            texts = listOf("+ Add movies", "+ Añadir películas"),
-            descTexts = listOf("+ Add movies", "+ Añadir películas"),
+            texts = listOf("Add movies", "+ Add movies", "Añadir películas", "+ Añadir películas"),
+            descTexts = listOf("Add movies", "+ Add movies", "Añadir películas", "+ Añadir películas"),
             coords = 0.50 to 0.93,
             timeoutMs = 15_000
         )
@@ -688,7 +696,8 @@ class ScreenshotsTest {
     }
 
     private fun onAddScreen(): Boolean =
-        findTextContainsCI("Añadiendo películas") != null
+        findTextContainsCI("Añadiendo películas") != null ||
+            findTextContainsCI("Adding movies") != null
 
     /**
      * Vuelta desde «Añadiendo películas a DDFilms» al detalle de la
@@ -964,14 +973,36 @@ class ScreenshotsTest {
                     findTextExactCI("Todas") != null))
 
     private fun onLists(): Boolean =
-        findTextExactCI("My Movie Lists") != null ||
-            findTextExactCI("Mis Listas de Cine") != null
+        findTextContainsCI("My Movie Lists") != null ||
+            findTextContainsCI("Mis Listas de Cine") != null ||
+            findTextContainsCI("Mis listas") != null
 
-    private fun onListDetail(): Boolean =
-        findTextExactCI("+ Add movies") != null ||
-            findTextExactCI("+ Añadir películas") != null ||
-            findDescExactCI("+ Add movies") != null ||
-            findDescExactCI("+ Añadir películas") != null
+    /**
+     * Run #26: el detalle SÍ se abrió pero la detección esperaba el
+     * texto viejo exacto «+ Add movies». Textos reales en inglés:
+     * título «DDFilms», «6 movies», «Added on 31/12/2026»,
+     * «Added by: Tester1» y botón «Add movies» (sin +).
+     * Se acepta cualquiera de esos marcadores; «movies» a secas solo
+     * junto al título y fuera de «My Movie Lists», para no confundir
+     * la pantalla de listas (backToLists depende de !onListDetail()).
+     */
+    private fun onListDetail(): Boolean {
+        if (findTextContainsCI("Added on") != null ||
+            findTextContainsCI("Added by") != null ||
+            findTextContainsCI("Añadida el") != null ||
+            findTextContainsCI("Añadida por") != null ||
+            findTextContainsCI("Add movies") != null ||
+            findTextContainsCI("Añadir películas") != null ||
+            findDescContainsCI("Add movies") != null ||
+            findDescContainsCI("Añadir películas") != null
+        ) return true
+        val counter = device.findObjects(By.textContains("movies")) +
+            device.findObjects(By.textContains("películas"))
+        val hasCounter = counter.any {
+            Regex("""\d+\s+(movies|películas)""").containsMatchIn(it.text ?: "")
+        }
+        return hasCounter && findTextExactCI("DDFilms") != null && !onLists()
+    }
 
     // ------------------------------------------------------------------
     // Utilidades genéricas
@@ -1076,6 +1107,16 @@ class ScreenshotsTest {
                 Pattern.compile(
                     "^" + Pattern.quote(text) + "$",
                     Pattern.CASE_INSENSITIVE
+                )
+            )
+        )
+
+    private fun findDescContainsCI(text: String): UiObject2? =
+        device.findObject(
+            By.desc(
+                Pattern.compile(
+                    ".*" + Pattern.quote(text) + ".*",
+                    Pattern.CASE_INSENSITIVE or Pattern.DOTALL
                 )
             )
         )
