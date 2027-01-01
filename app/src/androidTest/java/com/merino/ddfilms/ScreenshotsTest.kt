@@ -8,6 +8,7 @@ import android.graphics.Rect
 import android.util.Log
 import android.view.KeyEvent
 import androidx.test.core.app.ApplicationProvider
+import com.merino.ddfilms.ui.MainActivity
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -424,21 +425,35 @@ class ScreenshotsTest {
         throw AssertionError("No se abrió la pantalla de actor")
     }
 
-    private fun backToHome() {
-        device.pressBack()
-        sleep(2_500)
-        if (onDetail()) {
-            device.click(
-                (device.displayWidth * 0.06).toInt(),
-                (device.displayHeight * 0.045).toInt()
+    private fun visibleNavBounds(id: String): Rect? {
+        val obj = findId(id) ?: return null
+        val b = obj.visibleBounds
+        val minY = (device.displayHeight * 0.82).toInt()
+        return if (b.width() > 0 && b.height() > 0 && b.centerY() >= minY &&
+            b.centerX() in 0..device.displayWidth &&
+            b.centerY() in 0..device.displayHeight
+        ) b else null
+    }
+
+    private fun relaunchMain() {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_NEW_TASK
             )
-            sleep(2_500)
         }
-        if (!onHome()) {
-            device.pressBack()
-            sleep(2_500)
+        context.startActivity(intent)
+        sleep(2_500)
+        dismissDialogs()
+    }
+
+    private fun backToHome() {
+        relaunchMain()
+        waitFor("vuelta a inicio desde actor/detalle", 20_000) {
+            visibleNavBounds("bottom_navigation") != null ||
+                visibleNavBounds("nav_search") != null
         }
-        waitFor("vuelta a inicio desde detalle", 20_000) { onHome() && !onDetail() }
     }
 
 
@@ -452,25 +467,24 @@ class ScreenshotsTest {
         repeat(3) { attempt ->
             dismissDialogs()
             if (onSearch()) return
-            val navDeadline = System.currentTimeMillis() + 15_000
-            while (findId("bottom_navigation") == null &&
-                findId("nav_search") == null &&
-                System.currentTimeMillis() < navDeadline
-            ) {
-                dismissDialogs()
-                sleep(700)
+            if (visibleNavBounds("nav_search") == null || attempt > 0) {
+                relaunchMain()
             }
             log(
-                "goToSearch intento ${attempt + 1}: nav=" +
-                    "${findId("bottom_navigation") != null} " +
-                    "detalle=${onDetail()} home=${onHome()}"
+                "goToSearch intento ${attempt + 1}: navVisible=" +
+                    "${visibleNavBounds("nav_search")} detalle=${onDetail()} home=${onHome()}"
             )
             diag("buscar-intento-${attempt + 1}")
-            if (findId("nav_search") == null && onDetail()) {
-                device.pressBack()
-                sleep(2_500)
+            val bounds = visibleNavBounds("nav_search")
+            if (bounds != null) {
+                device.click(bounds.centerX(), bounds.centerY())
+            } else {
+                device.click(
+                    (device.displayWidth * 0.375).toInt(),
+                    (device.displayHeight * 0.955).toInt()
+                )
             }
-            clickBottomNav("search")
+            sleep(1_800)
             val deadline = System.currentTimeMillis() + 12_000
             while (System.currentTimeMillis() < deadline) {
                 dismissDialogs()
@@ -1148,9 +1162,9 @@ class ScreenshotsTest {
         val deadline = System.currentTimeMillis() + 20_000
         while (System.currentTimeMillis() < deadline) {
             dismissDialogs()
-            findId(id)?.let {
-                log("barra inferior $tab por id $id en ${it.visibleBounds}")
-                it.click()
+            visibleNavBounds(id)?.let { b ->
+                log("barra inferior $tab por id $id en $b")
+                device.click(b.centerX(), b.centerY())
                 sleep(1_800)
                 return
             }
